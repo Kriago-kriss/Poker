@@ -79,15 +79,18 @@ class PokerButton extends StatelessWidget {
       row.add(Icon(icon, color: foreground, size: fontSize + 4));
       row.add(const SizedBox(width: 10));
     }
+    // Длинная надпись уменьшается, чтобы влезть в кнопку целиком.
     row.add(Flexible(
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: foreground,
-          fontSize: fontSize,
-          fontWeight: FontWeight.w800,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          label,
+          maxLines: 1,
+          style: TextStyle(
+            color: foreground,
+            fontSize: fontSize,
+            fontWeight: FontWeight.w800,
+          ),
         ),
       ),
     ));

@@ -232,7 +232,7 @@ ThemeData buildTheme(PokerDesign d) {
         color: d.text,
         fontSize: 21,
         fontWeight: FontWeight.w800,
-        fontFamily: d.fontFamily,
+        fontFamily: d.fontFamily ?? 'Roboto',
         fontFamilyFallback: d.fontFallback,
       ),
     ),

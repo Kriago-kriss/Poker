@@ -993,8 +993,13 @@ class _TableScreenState extends State<TableScreen> {
       column.add(const SizedBox(height: 6));
       column.add(Text('⏸ Пауза', style: TextStyle(color: d.text)));
     }
+    // Не залезаем на места игроков по бокам.
+    double maxWidth = w - 2 * seatW - 12;
+    if (maxWidth < 160) {
+      maxWidth = 160;
+    }
     return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: w * 0.66),
+      constraints: BoxConstraints(maxWidth: maxWidth),
       child: Column(mainAxisSize: MainAxisSize.min, children: column),
     );
   }
