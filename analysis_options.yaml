@@ -1,0 +1,5 @@
+# В новых версиях Flutter package:flutter/material.dart помечен устаревшим
+# (Material переезжает в отдельный пакет material_ui), но работает как раньше.
+analyzer:
+  errors:
+    deprecated_member_use: ignore

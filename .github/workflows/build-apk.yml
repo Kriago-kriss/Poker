@@ -1,0 +1,45 @@
+# Собирает APK на серверах GitHub при каждой загрузке кода.
+# Готовый файл: вкладка Actions -> последний запуск -> Artifacts -> poker-apk
+name: Сборка APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # Один и тот же ключ подписи для всех сборок, чтобы новая версия
+      # ставилась поверх старой без удаления.
+      - name: Ключ подписи
+        run: |
+          mkdir -p ~/.android
+          cp android-signing/debug.keystore ~/.android/debug.keystore
+
+      # Дописывает недостающие файлы Android-проекта (свои файлы не трогает).
+      - name: Android-проект
+        run: flutter create --platforms=android --org com.nikolay --project-name poker_friends .
+
+      - name: Сборка
+        run: |
+          flutter pub get
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk poker.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: poker-apk
+          path: poker.apk
