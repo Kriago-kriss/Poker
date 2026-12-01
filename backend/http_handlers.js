@@ -58,7 +58,7 @@ export async function avatarHandler(req, res) {
     }
     res.statusCode = 200;
     res.setHeader('Content-Type', `image/${stored.substring(0, sep)}`);
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
     res.end(Buffer.from(stored.substring(sep + 1), 'base64'));
     return;
   }
