@@ -21,8 +21,8 @@ function splitValue(value) {
   return { v: Number.parseInt(value.substring(0, bar), 10), text: value.substring(bar + 1) };
 }
 
-// Записать стол, только если в базе всё ещё ожидаемая версия, и сразу оповестить всех.
-// ARGV: ожидаемая версия, json, время жизни (мс), канал.
+// Записать документ (стол, аккаунт), только если в базе всё ещё ожидаемая версия,
+// и оповестить подписчиков. ARGV: ожидаемая версия, json, время жизни (мс, 0 - вечно), канал ('' - без оповещения).
 const CAS_SCRIPT = `
 local cur = redis.call('GET', KEYS[1])
 local v = 0
@@ -34,8 +34,14 @@ if v ~= tonumber(ARGV[1]) then
   return {0, ''}
 end
 local value = (v + 1) .. '|' .. ARGV[2]
-redis.call('SET', KEYS[1], value, 'PX', ARGV[3])
-redis.call('PUBLISH', ARGV[4], value)
+if tonumber(ARGV[3]) > 0 then
+  redis.call('SET', KEYS[1], value, 'PX', ARGV[3])
+else
+  redis.call('SET', KEYS[1], value)
+end
+if ARGV[4] ~= '' then
+  redis.call('PUBLISH', ARGV[4], value)
+end
 return {1, v + 1}
 `;
 
@@ -80,13 +86,13 @@ export class RedisStore {
     return this.sub;
   }
 
-  async getRoom(code) {
-    const value = await this.cmd.get(roomKey(code));
+  async getDoc(key) {
+    const value = await this.cmd.get(key);
     return value ? splitValue(value) : null;
   }
 
-  async casRoom(code, expectedVersion, text) {
-    const r = await this.cmd.pokerCas(roomKey(code), expectedVersion, text, ROOM_TTL_MS, roomKey(code));
+  async casDoc(key, expectedVersion, text, ttlMs = 0, channel = '') {
+    const r = await this.cmd.pokerCas(key, expectedVersion, text, ttlMs, channel);
     if (Number(r[0]) === 1) {
       return { ok: true, v: Number(r[1]) };
     }
@@ -99,6 +105,14 @@ export class RedisStore {
 
   async roomExists(code) {
     return (await this.cmd.exists(roomKey(code))) === 1;
+  }
+
+  async getRoom(code) {
+    return this.getDoc(roomKey(code));
+  }
+
+  async casRoom(code, expectedVersion, text) {
+    return this.casDoc(roomKey(code), expectedVersion, text, ROOM_TTL_MS, roomKey(code));
   }
 
   async subscribe(code, handler) {
@@ -221,22 +235,32 @@ export class MemoryStore {
     this.values.set(key, { value, expiresAt: ttlMs ? Date.now() + ttlMs : 0 });
   }
 
-  async getRoom(code) {
-    const value = this.read(roomKey(code));
+  async getDoc(key) {
+    const value = this.read(key);
     return value ? splitValue(value) : null;
   }
 
-  async casRoom(code, expectedVersion, text) {
-    const cur = this.read(roomKey(code));
+  async casDoc(key, expectedVersion, text, ttlMs = 0, channel = '') {
+    const cur = this.read(key);
     const v = cur ? splitValue(cur).v : 0;
     if (v !== expectedVersion) {
       return cur ? { ok: false, ...splitValue(cur) } : { ok: false, v: 0, text: null };
     }
     const value = `${v + 1}|${text}`;
-    this.write(roomKey(code), value, ROOM_TTL_MS);
-    // Как в Redis: подписчики получают сообщение чуть позже.
-    setImmediate(() => this.events.emit(roomKey(code), value));
+    this.write(key, value, ttlMs);
+    if (channel) {
+      // Как в Redis: подписчики получают сообщение чуть позже.
+      setImmediate(() => this.events.emit(channel, value));
+    }
     return { ok: true, v: v + 1 };
+  }
+
+  async getRoom(code) {
+    return this.getDoc(roomKey(code));
+  }
+
+  async casRoom(code, expectedVersion, text) {
+    return this.casDoc(roomKey(code), expectedVersion, text, ROOM_TTL_MS, roomKey(code));
   }
 
   async roomExists(code) {

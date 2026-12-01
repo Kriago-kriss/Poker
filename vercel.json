@@ -6,7 +6,9 @@
   "buildCommand": "bash tool/vercel_build.sh",
   "outputDirectory": "build/web",
   "ignoreCommand": "if [ -n \"$VERCEL_GIT_COMMIT_REF\" ] && [ \"$VERCEL_GIT_COMMIT_REF\" != \"main\" ]; then exit 0; else exit 1; fi",
-  "regions": ["fra1"],
+  "regions": [
+    "fra1"
+  ],
   "functions": {
     "api/ws.js": {
       "maxDuration": 300
@@ -22,6 +24,9 @@
     },
     "api/health.js": {
       "maxDuration": 10
+    },
+    "api/account.js": {
+      "maxDuration": 15
     }
   }
 }

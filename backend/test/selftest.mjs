@@ -18,6 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN = '123456:SELFTEST';
 const useRedis = process.argv.includes('--redis');
 const HANDS = Number.parseInt(process.env.HANDS || '300', 10);
+const START = 1000000; // фишек на счёту у каждого бота
 
 let failures = 0;
 function check(ok, what) {
@@ -46,18 +47,22 @@ async function waitFor(condition, what, ms = 10000) {
 const children = [];
 const hubs = [];
 let urls = [];
+let memoryStore = null;
+let redisPort = 0;
 
 async function startInProcess() {
   const store = new MemoryStore();
+  memoryStore = store;
   for (let i = 0; i < 2; i++) {
     const hub = new GameHub({
       store,
       botToken: TOKEN,
       allowGuests: true,
-      pauses: { afterShowdown: 20, afterFold: 10, beforeFirstHand: 30, runout: 10 },
+      pauses: { afterShowdown: 20, afterFold: 10, beforeFirstHand: 30, runout: 10, reveal: 400 },
       maxConnectionMs: 4000,
       heartbeatMs: 500,
       staleMs: 2500,
+      startBalance: START,
     });
     const server = http.createServer();
     const wss = new WebSocketServer({ server });
@@ -84,7 +89,7 @@ function spawnLogged(cmd, args, env, name) {
 }
 
 async function startWithRedis() {
-  const redisPort = 6390 + Math.floor(Math.random() * 100);
+  redisPort = 6390 + Math.floor(Math.random() * 100);
   spawnLogged('redis-server', ['--port', String(redisPort), '--save', '', '--appendonly', 'no'], {}, 'redis');
   await sleep(400);
   const base = 8300 + Math.floor(Math.random() * 300);
@@ -94,6 +99,7 @@ async function startWithRedis() {
       REDIS_URL: `redis://127.0.0.1:${redisPort}`,
       BOT_TOKEN: TOKEN,
       TEST_FAST: '1',
+      TEST_START_BALANCE: String(START),
       MAX_CONNECTION_MS: '4000',
     }, `server${i}`);
     urls.push(`ws://127.0.0.1:${base + i}/api/ws`);
@@ -114,6 +120,34 @@ async function startWithRedis() {
       await sleep(100);
     }
   }
+}
+
+// Все аккаунты из базы.
+async function allAccounts() {
+  const list = [];
+  if (memoryStore) {
+    for (const [key, item] of memoryStore.values) {
+      if (key.startsWith('poker:acc:')) {
+        list.push(JSON.parse(item.value.substring(item.value.indexOf('|') + 1)));
+      }
+    }
+    return list;
+  }
+  const { default: Redis } = await import('ioredis');
+  const r = new Redis(`redis://127.0.0.1:${redisPort}`);
+  const keys = await r.keys('poker:acc:*');
+  for (const key of keys) {
+    const value = await r.get(key);
+    list.push(JSON.parse(value.substring(value.indexOf('|') + 1)));
+  }
+  r.disconnect();
+  return list;
+}
+
+async function postAccount(server, body) {
+  const url = urls[server].replace('ws://', 'http://').replace('/api/ws', '/api/account');
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return r.json();
 }
 
 // «Убить» копию сервера, не дав ей сообщить об отключениях (как обрыв на Vercel).
@@ -322,8 +356,19 @@ async function main() {
   let maxHand = 0;
   let lastChecked = -1;
   let checkChips = true;
+  const gaps = [];
+  let gapKey = '';
+  let gapAt = Date.now();
   const play = (bot, s) => {
     maxHand = Math.max(maxHand, s.handNumber);
+    if (process.env.GAPS && bot.index === 0) {
+      const key = `${s.handNumber}:${s.stage}:${s.turnSeat}`;
+      if (key !== gapKey) {
+        gaps.push([Date.now() - gapAt, gapKey, s.players.map((p) => `${p.id}${p.connected ? '' : '(off)'}${p.mustReveal ? '(r)' : ''}`).join(' ')]);
+        gapKey = key;
+        gapAt = Date.now();
+      }
+    }
     if (bot.index === 0 && s.stage === 'handover' && s.handNumber !== lastChecked && checkChips) {
       lastChecked = s.handNumber;
       let sum = 0;
@@ -335,7 +380,7 @@ async function main() {
       check(s.players.length === 5, `5 игроков в раздаче ${s.handNumber}`);
       check(sum === (5 + rebuys) * 500, `фишки сходятся в раздаче ${s.handNumber}: ${sum}`);
     }
-    const open = s.stage === 'handover' || s.runout === true;
+    const open = s.stage === 'handover' || s.stage === 'showdown';
     for (const p of s.players) {
       if (p.id !== s.you && p.cards.length > 0 && !open) {
         check(false, 'игрок видит чужие карты');
@@ -343,6 +388,21 @@ async function main() {
       if (p.id === s.you && p.stack === 0 && !(p.inHand && s.stage !== 'handover')) {
         bot.send({ type: 'rebuy' });
       }
+    }
+    const mine = s.players.find((p) => p.id === s.you);
+    if (s.stage === 'showdown' && mine && mine.mustReveal && rnd(10) < 7) {
+      // Чаще открываем сами, иногда ждём, пока карты откроются по времени.
+      setTimeout(() => bot.send({ type: 'reveal' }), rnd(30));
+    }
+    if (s.stage === 'showdown') {
+      for (const p of s.players) {
+        if (p.id !== s.you && !p.revealed && p.cards.length > 0) {
+          check(false, 'карты видны до того, как игрок их открыл');
+        }
+      }
+    }
+    if (rnd(40) === 0) {
+      bot.send({ type: 'emote', e: rnd(8) });
     }
     const a = s.actions;
     if (a) {
@@ -398,6 +458,14 @@ async function main() {
   }
   clearInterval(reconnectTimer);
   clearInterval(handoffTimer);
+  if (process.env.GAPS) {
+    gaps.sort((x, y) => y[0] - x[0]);
+    console.log(gaps.slice(0, 5), 'последнее:', gapKey, Date.now() - gapAt, 'мс назад');
+    const st = tg.state;
+    console.log(st.stage, st.handNumber, 'paused', st.paused, 'started', st.gameStarted, 'turn', st.turnSeat,
+      st.players.map((p) => `${p.id} st${p.stack} in${p.inHand} f${p.folded} out${p.sittingOut} c${p.connected} r${p.revealed}/${p.mustReveal}`));
+    console.log(st.log.slice(-12));
+  }
   check(maxHand >= HANDS, `сыграно раздач: ${maxHand}`);
   console.log(`Сыграно раздач: ${maxHand} за ${Math.round((Date.now() - started) / 1000)} с; ` +
     `переходов на новое подключение: ${bots[1].handoffs + bots[2].handoffs}, ` +
@@ -459,6 +527,42 @@ async function main() {
   await waitFor(() => tg.left, 'хозяин вышел');
   await waitFor(() => b4.state && !b4.state.players.some((p) => p.id === 'tg42') &&
     b4.state.log.some((line) => line.endsWith('теперь хозяин стола')), 'хозяин сменился', 10000);
+
+  // --- Счёт фишек: всё, что на счетах и за столами, = стартовому счёту каждого аккаунта (бонусов не брали).
+  await sleep(1500);
+  const accs = await allAccounts();
+  let total = 0;
+  let wonSum = 0;
+  let lostSum = 0;
+  for (const acc of accs) {
+    total += acc.balance;
+    for (const entry of Object.values(acc.tables)) {
+      total += entry.stack;
+    }
+    wonSum += acc.won;
+    lostSum += acc.lost;
+  }
+  check(total === accs.length * START, `фишки на счетах сходятся: ${total} из ${accs.length * START}`);
+  check(wonSum === lostSum, `выиграно = проиграно: ${wonSum} / ${lostSum}`);
+  const host = accs.find((acc) => acc.id === 'tg42');
+  check(host && host.hands >= HANDS / 3 && Object.keys(host.tables).length === 0,
+    `статистика хозяина: ${host && host.hands} раздач, столы ${host && JSON.stringify(host.tables)}`);
+  check(accs.some((acc) => acc.xp > 0), 'у кого-то выросло звание');
+  console.log(`Аккаунтов: ${accs.length}, раздач у хозяина: ${host && host.hands}, ` +
+    `побед: ${host && host.wins}, выиграно всеми: ${wonSum}`);
+
+  if (useRedis) {
+    const server = 1 - deadServer;
+    const auth = { guestId: 'guest4', guestName: 'Гость 4' };
+    const got = await postAccount(server, { auth, action: 'get' });
+    check(got.ok && got.account.level.level >= 1 && got.account.stats.hands > 0, `аккаунт по HTTP: ${JSON.stringify(got).slice(0, 200)}`);
+    const bonus = await postAccount(server, { auth, action: 'bonus' });
+    check(!bonus.ok && bonus.error === 'Бонус ещё не готов', `бонус не раньше чем через 4 часа: ${bonus.error}`);
+    const profile = await postAccount(server, { auth, action: 'profile', avatar: 'icon:3', frame: 'gold' });
+    check(profile.ok && profile.account.avatar === 'icon:3' && profile.account.frame === 'gold', 'смена аватарки и рамки');
+    const locked = await postAccount(server, { auth, action: 'profile', frame: 'rank5' });
+    check(!locked.ok, 'рамка высокого ранга закрыта');
+  }
 
   for (const b of bots.concat([lost, fake, again])) {
     b.stop();

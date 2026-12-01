@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { DEFAULT_PAUSES, GameHub } from './hub.js';
-import { avatarHandler, healthHandler, setupHandler, telegramHandler } from './http_handlers.js';
+import { accountHandler, avatarHandler, healthHandler, setupHandler, telegramHandler } from './http_handlers.js';
 import { storeFromEnv } from './store.js';
 import { botTokenFromEnv } from './telegram.js';
 
@@ -70,13 +70,15 @@ const hub = new GameHub({
   store: storeFromEnv(),
   botToken: botTokenFromEnv(),
   allowGuests: process.env.ALLOW_GUESTS !== '0',
-  pauses: fast ? { afterShowdown: 20, afterFold: 10, beforeFirstHand: 30, runout: 10 } : DEFAULT_PAUSES,
+  pauses: fast ? { afterShowdown: 20, afterFold: 10, beforeFirstHand: 30, runout: 10, reveal: 400 } : DEFAULT_PAUSES,
   maxConnectionMs: Number.parseInt(process.env.MAX_CONNECTION_MS || '0', 10),
+  startBalance: process.env.TEST_START_BALANCE ? Number(process.env.TEST_START_BALANCE) : undefined,
   heartbeatMs: fast ? 500 : undefined,
   staleMs: fast ? 2500 : undefined,
 });
 
 const routes = {
+  '/api/account': accountHandler,
   '/api/avatar': avatarHandler,
   '/api/tg': telegramHandler,
   '/api/setup': setupHandler,

@@ -5,6 +5,7 @@
 // - таймеры (время на ход, пауза перед раздачей) хранятся в самом столе как время срабатывания,
 //   их выполняет любая копия, у которой есть игроки этого стола.
 import { randomBytes, randomInt } from 'node:crypto';
+import { Accounts, levelInfo, publicAccount, tableAvatar } from './accounts.js';
 import { PokerTable } from './engine.js';
 import { callTelegram, checkInitData, fieldsWithoutCheck, userFromFields } from './telegram.js';
 
@@ -16,7 +17,12 @@ export const DEFAULT_PAUSES = {
   afterFold: 3500,
   beforeFirstHand: 2000,
   runout: 1800,
+  reveal: 20000, // столько ждём, пока игроки сами откроют карты
 };
+
+export const EMOTE_COUNT = 8; // смайлики
+const EMOTE_MIN_GAP_MS = 1200; // не чаще одного смайлика за 1,2 секунды
+const EMOTE_SHOW_MS = 4000;
 
 const KICK_BLOCK_MS = 10 * 60 * 1000; // убранный игрок не может вернуться 10 минут
 const HEARTBEAT_MS = 10 * 1000; // как часто отмечаемся в базе
@@ -61,6 +67,14 @@ export function scheduleTimers(doc, now, pauses) {
     doc.runoutAt = 0;
   }
 
+  if (t.stage === 'showdown') {
+    if (!doc.revealAt) {
+      doc.revealAt = now + pauses.reveal;
+    }
+  } else {
+    doc.revealAt = 0;
+  }
+
   if (readyForNextHand(t)) {
     if (!doc.nextHandAt) {
       let ms = pauses.beforeFirstHand;
@@ -90,6 +104,11 @@ export function applyDue(doc, now) {
   if (doc.runoutAt && now >= doc.runoutAt) {
     doc.runoutAt = 0;
     t.runoutStep();
+    return true;
+  }
+  if (doc.revealAt && now >= doc.revealAt) {
+    doc.revealAt = 0;
+    t.revealAll();
     return true;
   }
   if (doc.nextHandAt && now >= doc.nextHandAt) {
@@ -145,6 +164,53 @@ function cut(text, length) {
   return Array.from(text).slice(0, length).join('');
 }
 
+// Кто подключается: проверенный пользователь Telegram или гость (если гости разрешены).
+export function authenticate(msg, botToken, allowGuests) {
+  const initData = String((msg && msg.initData) || '');
+  if (initData !== '') {
+    let fields = null;
+    if (botToken !== '') {
+      fields = checkInitData(initData, botToken);
+    } else if (allowGuests) {
+      fields = fieldsWithoutCheck(initData);
+    }
+    const user = fields ? userFromFields(fields) : null;
+    if (!user) {
+      return { error: 'Не удалось проверить вход через Telegram. Перезапустите игру.' };
+    }
+    return { userId: `tg${user.id}`, name: user.name, photoUrl: isTelegramPhoto(user.photoUrl) ? user.photoUrl : '' };
+  }
+  if (allowGuests) {
+    const guestId = String((msg && msg.guestId) || '').replace(/[^a-zA-Z0-9]/g, '').substring(0, 32);
+    const name = cut(String((msg && msg.guestName) || '').trim(), 16);
+    if (guestId === '' || name === '') {
+      return { error: 'Нужно указать имя' };
+    }
+    return { userId: `g_${guestId}`, name, photoUrl: '' };
+  }
+  return { error: 'Откройте игру через Telegram-бота' };
+}
+
+// Аккаунт игрока (создаётся при первом входе). Фото из Telegram запоминаем для аватарки.
+export async function loadAccount(store, accounts, auth) {
+  if (auth.photoUrl) {
+    await store.set(`poker:avatar:${auth.userId}`, auth.photoUrl, 7 * 24 * 3600 * 1000);
+  }
+  return accounts.touch(auth.userId, auth.name, auth.photoUrl);
+}
+
+// Сидит ли ещё игрок за столом (для возврата фишек с закрытых столов).
+export function roomHasPlayerFn(store, userId) {
+  return async (code) => {
+    const cur = await store.getRoom(code);
+    if (!cur) {
+      return false;
+    }
+    const p = parseRoom(cur.text).table.playerById(userId);
+    return p !== null && !p.leaving;
+  };
+}
+
 // ------------------------------------------------------------ сервер
 
 export class GameHub {
@@ -156,13 +222,15 @@ export class GameHub {
     maxConnectionMs = 0,
     heartbeatMs = HEARTBEAT_MS,
     staleMs = STALE_MS,
+    startBalance = undefined,
   }) {
     this.store = store;
+    this.accounts = new Accounts(store, { startBalance });
     this.heartbeatMs = heartbeatMs;
     this.staleMs = staleMs;
     this.botToken = botToken;
     this.allowGuests = allowGuests;
-    this.pauses = pauses;
+    this.pauses = { ...DEFAULT_PAUSES, ...pauses };
     this.maxConnectionMs = maxConnectionMs; // для проверок: закрывать связь как Vercel через 5 минут
     this.connections = new Set();
     this.rooms = new Map(); // код -> стол, за которым есть игроки на этой копии сервера
@@ -295,47 +363,29 @@ export class GameHub {
     }
   }
 
-  // Вход: через Telegram (initData с подписью) или гостем.
+  // Вход: через Telegram (initData с подписью) или гостем. Заодно создаём аккаунт.
   async login(c, msg) {
-    const initData = String(msg.initData || '');
-    if (initData !== '') {
-      let fields = null;
-      if (this.botToken !== '') {
-        fields = checkInitData(initData, this.botToken);
-      } else if (this.allowGuests) {
-        fields = fieldsWithoutCheck(initData);
-      }
-      const user = fields ? userFromFields(fields) : null;
-      if (!user) {
-        this.fatal(c, 'Не удалось проверить вход через Telegram. Перезапустите игру.');
-        return;
-      }
-      c.userId = `tg${user.id}`;
-      c.name = user.name;
-      c.avatar = '';
-      if (isTelegramPhoto(user.photoUrl)) {
-        c.avatar = `api/avatar?u=${c.userId}`;
-        await this.store.set(`poker:avatar:${c.userId}`, user.photoUrl, 7 * 24 * 3600 * 1000);
-      }
-    } else if (this.allowGuests) {
-      let guestId = String(msg.guestId || '').replace(/[^a-zA-Z0-9]/g, '');
-      const name = cut(String(msg.guestName || '').trim(), 16);
-      if (guestId === '' || name === '') {
-        this.fatal(c, 'Нужно указать имя');
-        return;
-      }
-      guestId = guestId.substring(0, 32);
-      c.userId = `g_${guestId}`;
-      c.name = name;
-    } else {
-      this.fatal(c, 'Откройте игру через Telegram-бота');
+    const auth = authenticate(msg, this.botToken, this.allowGuests);
+    if (auth.error) {
+      this.fatal(c, auth.error);
       return;
     }
+    c.userId = auth.userId;
+    c.name = auth.name;
+    const acc = await loadAccount(this.store, this.accounts, auth);
+    c.avatar = tableAvatar(acc);
+    c.frame = acc.frame;
+    c.level = levelInfo(acc.xp).level;
+    // Фишки со столов, которые закрылись без нас, возвращаем на счёт (не задерживая вход).
+    this.accounts.returnFromClosedTables(c.userId, roomHasPlayerFn(this.store, c.userId)).catch((e) => {
+      console.log(`Возврат фишек: ${e.message}`);
+    });
     this.send(c, {
       type: 'welcome',
       userId: c.userId,
       name: c.name,
       botUsername: await this.getBotUsername(),
+      account: publicAccount(acc),
     });
   }
 
@@ -475,8 +525,14 @@ export class GameHub {
 
   sendState(room, c, msLeft) {
     const doc = room.doc;
+    const now = Date.now();
     const state = doc.table.stateFor(c.userId, c.userId === doc.hostId, doc.tableName, msLeft);
     state.code = room.code;
+    state.revealMsLeft = doc.revealAt ? Math.max(0, doc.revealAt - now) : 0;
+    state.revealSeconds = Math.round(this.pauses.reveal / 1000);
+    state.emotes = (doc.emotes || [])
+      .filter((x) => now - x.at < EMOTE_SHOW_MS)
+      .map((x) => ({ n: x.n, id: x.id, e: x.e }));
     this.send(c, state);
   }
 
@@ -554,6 +610,7 @@ export class GameHub {
         const r = await this.store.casRoom(code, cur.v, text);
         if (r.ok) {
           this.applyRoom(code, r.v, text);
+          this.afterCommit(code, cur.text, doc);
           return result;
         }
         if (r.text) {
@@ -569,6 +626,68 @@ export class GameHub {
     const result = room.chain.then(run);
     room.chain = result.catch(() => {});
     return result;
+  }
+
+  // Изменение стола записано. Если раздача закончилась - статистика и звания игроков;
+  // если кто-то ушёл из-за стола - его фишки возвращаются на счёт.
+  // Это делает только та копия сервера, которая записала изменение, поэтому ровно один раз.
+  afterCommit(code, beforeText, after) {
+    const before = parseRoom(beforeText).table;
+    const t = after.table;
+    const jobs = [];
+    if (t.stage === 'handover' && (before.stage !== 'handover' || before.handNumber !== t.handNumber)) {
+      for (const p of t.players) {
+        if (!p.inHand) {
+          continue;
+        }
+        const delta = p.stack - p.handStack;
+        const win = p.wonLastHand > 0;
+        const stack = p.stack;
+        jobs.push(async () => {
+          const r = await this.accounts.handResult(p.id, code, delta, win, stack);
+          if (r.levelAfter && r.levelAfter !== r.levelBefore) {
+            await this.setPlayerLevel(code, p.id, r.levelAfter);
+          }
+        });
+      }
+    }
+    const stillHere = new Set(t.players.map((p) => p.id));
+    for (const p of before.players) {
+      if (!stillHere.has(p.id)) {
+        const stack = p.stack;
+        jobs.push(() => this.accounts.cashOut(p.id, code, stack));
+      }
+    }
+    if (jobs.length === 0) {
+      return;
+    }
+    // По очереди: сначала итог раздачи, потом возврат фишек.
+    this.accountChain = (this.accountChain || Promise.resolve()).then(async () => {
+      for (const job of jobs) {
+        try {
+          await job();
+        } catch (e) {
+          console.log(`Аккаунт: ${e.message}`);
+        }
+      }
+    });
+  }
+
+  // Новое звание видно за столом сразу.
+  async setPlayerLevel(code, userId, level) {
+    for (const c of this.connections) {
+      if (c.userId === userId) {
+        c.level = level;
+      }
+    }
+    await this.mutate(code, (doc) => {
+      const p = doc.table.playerById(userId);
+      if (!p || p.level === level) {
+        return { noWrite: true };
+      }
+      p.level = level;
+      return {};
+    }).catch(() => {});
   }
 
   // Раз в 10 секунд: «мы на связи», продление жизни стола и поиск пропавших игроков.
@@ -641,11 +760,17 @@ export class GameHub {
 
     for (let attempt = 0; attempt < 20; attempt++) {
       const code = this.newCode();
+      // Фишки для игры снимаем со счёта создателя стола.
+      const buy = await this.accounts.buyIn(c.userId, code, startStack, bigBlind * 2);
+      if (buy.error) {
+        this.fatal(c, buy.error);
+        return;
+      }
       const table = new PokerTable({ smallBlind, bigBlind, startStack, turnSeconds });
       // У игроков постоянные id, поэтому места по имени не занимаем.
       table.nameTakeover = false;
-      const p = table.addPlayer(c.userId, c.name);
-      p.avatar = c.avatar;
+      const p = table.addPlayer(c.userId, c.name, buy.amount);
+      this.dressPlayer(p, c);
       const now = Date.now();
       const doc = {
         code,
@@ -658,6 +783,8 @@ export class GameHub {
         turnDeadline: 0,
         runoutAt: 0,
         nextHandAt: 0,
+        revealAt: 0,
+        emotes: [],
       };
       scheduleTimers(doc, now, this.pauses);
       const room = await this.openRoom(code);
@@ -671,9 +798,10 @@ export class GameHub {
         this.applyRoom(code, r.v, text);
         return;
       }
-      // Такой код уже занят - пробуем другой.
+      // Такой код уже занят - возвращаем фишки и пробуем другой.
       room.conns.delete(c);
       c.code = '';
+      await this.accounts.refundBuyIn(c.userId, code, buy.amount);
       await this.closeRoomIfEmpty(code);
     }
     this.fatal(c, 'Не удалось создать стол, попробуйте ещё раз');
@@ -689,21 +817,45 @@ export class GameHub {
     c.joined = false;
     room.conns.add(c);
     await this.store.touchSeen(code, c.userId, Date.now());
-    const result = await this.mutate(code, (doc, now) => {
-      const kickedAt = doc.kicked[c.userId];
-      if (kickedAt && now - kickedAt < KICK_BLOCK_MS) {
-        return { noWrite: true, fatal: 'Хозяин убрал вас из-за стола' };
+    // Новый игрок покупает фишки со своего счёта; вернувшийся садится со своими фишками.
+    let bought = 0;
+    let result = {};
+    for (let attempt = 0; attempt < 3; attempt++) {
+      result = await this.mutate(code, (doc, now) => {
+        const kickedAt = doc.kicked[c.userId];
+        if (kickedAt && now - kickedAt < KICK_BLOCK_MS) {
+          return { noWrite: true, fatal: 'Хозяин убрал вас из-за стола' };
+        }
+        const t = doc.table;
+        const existing = t.playerById(c.userId);
+        if (!existing && bought === 0) {
+          return { noWrite: true, needBuyIn: { startStack: t.startStack, bigBlind: t.bigBlind } };
+        }
+        delete doc.kicked[c.userId];
+        const p = t.addPlayer(c.userId, c.name, bought || t.startStack);
+        if (p === null) {
+          return { noWrite: true, fatal: 'За столом нет свободных мест' };
+        }
+        this.dressPlayer(p, c);
+        doc.live[c.userId] = c.id;
+        return { usedBuyIn: !existing };
+      });
+      if (result.needBuyIn) {
+        const buy = await this.accounts.buyIn(c.userId, code, result.needBuyIn.startStack, result.needBuyIn.bigBlind * 2);
+        if (buy.error) {
+          result = { fatal: buy.error };
+          break;
+        }
+        bought = buy.amount;
+        continue;
       }
-      delete doc.kicked[c.userId];
-      const p = doc.table.addPlayer(c.userId, c.name);
-      if (p === null) {
-        return { noWrite: true, fatal: 'За столом нет свободных мест' };
-      }
-      p.avatar = c.avatar;
-      doc.live[c.userId] = c.id;
-      return {};
-    });
-    if (result.missing || result.fatal) {
+      break;
+    }
+    if (bought > 0 && !result.usedBuyIn) {
+      // Сесть не получилось (или игрок уже был за столом) - фишки обратно на счёт.
+      await this.accounts.refundBuyIn(c.userId, code, bought);
+    }
+    if (result.missing || result.fatal || result.needBuyIn) {
       room.conns.delete(c);
       c.code = '';
       if (result.missing) {
@@ -754,8 +906,49 @@ export class GameHub {
 
   // ---------------------------------------------------------- действия за столом
 
+  // Аватарка, рамка и звание игрока за столом.
+  dressPlayer(p, c) {
+    p.avatar = c.avatar;
+    p.frame = c.frame;
+    p.level = c.level;
+  }
+
+  // Докупить фишки: снимаем со счёта, если не вышло сесть с ними - возвращаем.
+  async rebuy(c, code) {
+    const room = this.rooms.get(code);
+    const doc = room && room.doc;
+    if (!doc) {
+      return;
+    }
+    const t = doc.table;
+    const error = t.rebuyError(c.userId);
+    if (error) {
+      this.send(c, { type: 'error', message: error });
+      return;
+    }
+    const buy = await this.accounts.buyIn(c.userId, code, t.startStack, t.bigBlind * 2);
+    if (buy.error) {
+      this.send(c, { type: 'error', message: `${buy.error}. Заберите бонус в профиле.` });
+      return;
+    }
+    const result = await this.mutate(code, (d) => {
+      const e = d.table.rebuy(c.userId, buy.amount);
+      return e ? { noWrite: true, error: e } : { done: true };
+    });
+    if (!result.done) {
+      await this.accounts.refundBuyIn(c.userId, code, buy.amount);
+      if (result.error) {
+        this.send(c, { type: 'error', message: result.error });
+      }
+    }
+  }
+
   async roomMessage(c, type, msg) {
     const code = c.code;
+    if (type === 'rebuy') {
+      await this.rebuy(c, code);
+      return;
+    }
     if (type === 'leave') {
       c.leaving = true;
     }
@@ -771,8 +964,20 @@ export class GameHub {
 
       if (type === 'action') {
         error = t.handleAction(playerId, String(msg.action || ''), toInt(msg.amount, 0));
-      } else if (type === 'rebuy') {
-        error = t.rebuy(playerId);
+      } else if (type === 'reveal') {
+        error = t.reveal(playerId);
+      } else if (type === 'emote') {
+        const e = toInt(msg.e, -1);
+        if (e < 0 || e >= EMOTE_COUNT) {
+          return { noWrite: true };
+        }
+        doc.emotes = (doc.emotes || []).filter((x) => now - x.at < EMOTE_SHOW_MS);
+        const last = doc.emotes.filter((x) => x.id === playerId).pop();
+        if (last && now - last.at < EMOTE_MIN_GAP_MS) {
+          return { noWrite: true };
+        }
+        doc.emoteSeq = (doc.emoteSeq || 0) + 1;
+        doc.emotes.push({ n: doc.emoteSeq, id: playerId, e, at: now });
       } else if (type === 'sitout') {
         t.setSittingOut(playerId, msg.value === true);
       } else if (type === 'leave') {

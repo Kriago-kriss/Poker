@@ -157,14 +157,27 @@ export function evaluateFive(five) {
   for (let i = 0; i < 5; i++) {
     score = score * 16 + (i < kickers.length ? kickers[i] : 0);
   }
-  return { score, name };
+
+  // Карты, из которых состоит сама комбинация (их подсвечиваем на столе).
+  let core;
+  if (category === 8 || category === 6 || category === 5 || category === 4) {
+    core = five.slice();
+  } else if (category === 7 || category === 3 || category === 1) {
+    core = five.filter((card) => cardRank(card) === groups[0]);
+  } else if (category === 2) {
+    core = five.filter((card) => cardRank(card) === groups[0] || cardRank(card) === groups[1]);
+  } else {
+    core = five.filter((card) => cardRank(card) === ranks[0]).slice(0, 1);
+  }
+  return { score, name, category, cards: five.slice(), core };
 }
 
 // ------------------------------------------------------------ игрок и стол
 
 const PLAYER_FIELDS = ['id', 'name', 'seat', 'stack', 'connected', 'sittingOut', 'leaving', 'rebuys',
   'timeouts', 'avatar', 'inHand', 'folded', 'allIn', 'bet', 'totalBet', 'acted', 'raiseBlocked',
-  'cards', 'lastAction', 'showCards', 'handName', 'handScore', 'wonLastHand'];
+  'cards', 'lastAction', 'showCards', 'handName', 'handScore', 'wonLastHand', 'handStack', 'revealed',
+  'bestCards', 'coreCards', 'frame', 'level'];
 
 export function newPlayer(id, name, seat, stack) {
   return {
@@ -191,6 +204,12 @@ export function newPlayer(id, name, seat, stack) {
     handName: '',
     handScore: -1,
     wonLastHand: 0,
+    handStack: 0, // фишки в начале раздачи (для статистики)
+    revealed: false, // открыл карты при вскрытии
+    bestCards: [], // лучшие 5 карт
+    coreCards: [], // карты самой комбинации
+    frame: '', // рамка аватарки
+    level: 0, // уровень звания
   };
 }
 
@@ -259,6 +278,11 @@ export class PokerTable {
 
   isBetting() {
     return this.stage === 'preflop' || this.stage === 'flop' || this.stage === 'turn' || this.stage === 'river';
+  }
+
+  // Раздача идёт: торговля или вскрытие карт.
+  handInProgress() {
+    return this.isBetting() || this.stage === 'showdown';
   }
 
   playerById(id) {
@@ -330,7 +354,7 @@ export class PokerTable {
 
   // ---------------------------------------------------------- игроки
 
-  addPlayer(id, name) {
+  addPlayer(id, name, stack = this.startStack) {
     const existing = this.playerById(id);
     if (existing !== null) {
       existing.name = name;
@@ -349,7 +373,7 @@ export class PokerTable {
     }
     for (let seat = 0; seat < MAX_SEATS; seat++) {
       if (this.playerAtSeat(seat) === null) {
-        const p = newPlayer(id, name, seat, this.startStack);
+        const p = newPlayer(id, name, seat, stack);
         this.players.push(p);
         this.addLog(`${name} садится за стол`);
         return p;
@@ -364,7 +388,13 @@ export class PokerTable {
       return;
     }
     this.addLog(`${p.name} выходит из-за стола`);
-    if (this.isBetting() && p.inHand) {
+    if (this.stage === 'showdown' && p.inHand) {
+      // Вскрытие: карты ушедшего открываются сами, он ещё может выиграть банк.
+      p.leaving = true;
+      if (this.isNotFolded(p) && !p.revealed) {
+        this.reveal(p.id);
+      }
+    } else if (this.isBetting() && p.inHand) {
       // Фишки игрока остаются в банке, поэтому убираем его только после раздачи.
       p.leaving = true;
       if (!p.folded) {
@@ -395,7 +425,8 @@ export class PokerTable {
     this.addLog(value ? `${p.name} отошёл` : `${p.name} вернулся в игру`);
   }
 
-  rebuy(id) {
+  // Можно ли сейчас докупить фишки (без самой покупки).
+  rebuyError(id) {
     const p = this.playerById(id);
     if (p === null) {
       return 'Вы не за столом';
@@ -403,12 +434,21 @@ export class PokerTable {
     if (p.stack > 0) {
       return 'У вас ещё есть фишки';
     }
-    if (this.isBetting() && p.inHand) {
+    if (this.handInProgress() && p.inHand) {
       return 'Дождитесь конца раздачи';
     }
-    p.stack = this.startStack;
+    return null;
+  }
+
+  rebuy(id, amount = this.startStack) {
+    const error = this.rebuyError(id);
+    if (error) {
+      return error;
+    }
+    const p = this.playerById(id);
+    p.stack = amount;
     p.rebuys += 1;
-    this.addLog(`${p.name} докупает ${this.startStack} фишек`);
+    this.addLog(`${p.name} докупает ${amount} фишек`);
     return null;
   }
 
@@ -470,6 +510,10 @@ export class PokerTable {
       p.handName = '';
       p.handScore = -1;
       p.wonLastHand = 0;
+      p.handStack = p.stack;
+      p.revealed = false;
+      p.bestCards = [];
+      p.coreCards = [];
       if (p.inHand) {
         count++;
       }
@@ -710,13 +754,10 @@ export class PokerTable {
 
     const activeCount = this.players.filter((p) => this.canAct(p)).length;
     if (activeCount <= 1) {
+      // Все (или все кроме одного) в олл-ине: карты стола открываются сами,
+      // а карты игроков - при вскрытии.
       this.runout = true;
       this.turnSeat = -1;
-      for (const p of this.players) {
-        if (this.isNotFolded(p)) {
-          p.showCards = true;
-        }
-      }
     } else {
       this.turnSeat = this.nextSeat(this.dealerSeat, (p) => this.canAct(p));
     }
@@ -733,23 +774,69 @@ export class PokerTable {
     return this.board.map(cardLabel).join(' ');
   }
 
+  // Конец раздачи. Если дошли до вскрытия - сначала каждый сам открывает карты
+  // (кнопкой или автоматически через 20 секунд), и только потом делим банк.
   finishHand(withShowdown) {
-    this.stage = 'handover';
-    this.showdown = withShowdown;
     this.runout = false;
     this.turnSeat = -1;
     this.turnCounter++;
-
-    if (withShowdown) {
-      for (const p of this.players) {
-        if (this.isNotFolded(p)) {
-          const value = evaluateBest(p.cards.concat(this.board));
-          p.handScore = value.score;
-          p.handName = value.name;
-          p.showCards = true;
-        }
+    if (!withShowdown) {
+      this.settle(false);
+      return;
+    }
+    this.stage = 'showdown';
+    this.showdown = true;
+    for (const p of this.players) {
+      p.bet = 0;
+      if (this.isNotFolded(p)) {
+        const value = evaluateBest(p.cards.concat(this.board));
+        p.handScore = value.score;
+        p.handName = value.name;
+        p.bestCards = value.cards;
+        p.coreCards = value.core;
+        p.revealed = false;
       }
     }
+    this.addLog('Вскрытие карт');
+  }
+
+  // Игрок открывает карты при вскрытии.
+  reveal(id) {
+    const p = this.playerById(id);
+    if (this.stage !== 'showdown' || p === null || !this.isNotFolded(p)) {
+      return 'Сейчас нечего открывать';
+    }
+    if (p.revealed) {
+      return null;
+    }
+    p.revealed = true;
+    p.showCards = true;
+    this.addLog(`${p.name} открывает карты: ${p.handName}`);
+    if (this.players.every((q) => !this.isNotFolded(q) || q.revealed)) {
+      this.settle(true);
+    }
+    return null;
+  }
+
+  // Время на вскрытие вышло - открываем всех, кто ещё не открыл.
+  revealAll() {
+    if (this.stage !== 'showdown') {
+      return;
+    }
+    for (const p of this.players) {
+      if (this.isNotFolded(p) && !p.revealed) {
+        p.revealed = true;
+        p.showCards = true;
+        this.addLog(`${p.name}: карты открылись сами — ${p.handName}`);
+      }
+    }
+    this.settle(true);
+  }
+
+  // Делим банк (основной и побочные) между победителями.
+  settle(withShowdown) {
+    this.stage = 'handover';
+    this.showdown = withShowdown;
 
     // Уровни вложений: каждый уровень - отдельный банк (основной и побочные).
     const levels = [];
@@ -835,8 +922,10 @@ export class PokerTable {
   stateFor(viewerId, isHost, tableName, turnMsLeft) {
     const me = this.playerById(viewerId);
     const playerList = [];
+    const showdownOrAfter = this.stage === 'showdown' || this.stage === 'handover';
     for (const p of this.players) {
-      if (p.leaving) {
+      // Ушедших не показываем, но если они участвуют во вскрытии - пусть видно их карты.
+      if (p.leaving && !(p.inHand && showdownOrAfter)) {
         continue;
       }
       const cardCodes = p.id === viewerId || p.showCards ? p.cards.slice() : [];
@@ -856,8 +945,15 @@ export class PokerTable {
         won: p.wonLastHand,
         handName: p.showCards ? p.handName : '',
         avatar: p.avatar,
+        frame: p.frame,
+        level: p.level,
         hasCards: p.inHand && !p.folded && p.cards.length > 0,
         cards: cardCodes,
+        revealed: p.revealed,
+        // Ждём, пока игрок откроет карты.
+        mustReveal: this.stage === 'showdown' && this.isNotFolded(p) && !p.revealed,
+        bestCards: p.showCards ? p.bestCards : [],
+        coreCards: p.showCards ? p.coreCards : [],
       });
     }
 

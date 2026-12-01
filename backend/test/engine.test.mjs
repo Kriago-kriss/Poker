@@ -49,6 +49,13 @@ test('побочные банки: короткий олл-ин выигрыва
   while (t.runout) {
     t.runoutStep();
   }
+  // Вскрытие: карты не видны, пока игрок сам их не откроет.
+  assert.equal(t.stage, 'showdown');
+  assert.equal(t.stateFor('p0', false, 'Т', 0).players[1].cards.length, 0);
+  assert.equal(t.reveal('p1'), null);
+  assert.equal(t.stateFor('p0', false, 'Т', 0).players[1].cards.length, 2);
+  assert.equal(t.stage, 'showdown');
+  t.revealAll();
   assert.equal(t.stage, 'handover');
   const total = t.players.reduce((s, p) => s + p.stack, 0);
   assert.equal(total, 2100);
@@ -96,6 +103,16 @@ test('тысячи случайных раздач: фишки не теряют
       t.runoutStep();
       continue;
     }
+    if (t.stage === 'showdown') {
+      const waiting = t.players.filter((q) => q.inHand && !q.folded && !q.revealed);
+      assert.ok(waiting.length > 0, 'при вскрытии кто-то ещё не открыл карты');
+      if (rnd(4) === 0) {
+        t.revealAll();
+      } else {
+        assert.equal(t.reveal(waiting[rnd(waiting.length)].id), null);
+      }
+      continue;
+    }
     const p = t.playerAtSeat(t.turnSeat);
     assert.ok(p && t.canAct(p), 'ход у игрока, который может ходить');
     const view = t.stateFor(p.id, false, 'Т', 0);
@@ -121,11 +138,23 @@ test('тысячи случайных раздач: фишки не теряют
       err = t.handleAction(p.id, 'allin', 0);
     }
     assert.equal(err ?? null, null);
-    if (!t.isBetting()) {
+    if (!t.handInProgress()) {
       continue;
     }
     const inPlay = t.players.reduce((s, q) => s + q.stack + q.totalBet, 0);
     assert.equal(inPlay, (6 + rebuys) * 1000, 'фишки во время раздачи');
   }
   assert.ok(hands >= 3000, `сыграно ${hands}`);
+});
+
+test('комбинация: какие карты подсвечивать', () => {
+  const pair = evaluateBest('As Ad Kc 7d 2h 9s 3c'.split(' '));
+  assert.deepEqual(pair.core.sort(), ['Ad', 'As']);
+  const twoPair = evaluateBest('As Ad Kc Kd 2h'.split(' '));
+  assert.equal(twoPair.core.length, 4);
+  const high = evaluateBest('As Jd 8c 6d 2h'.split(' '));
+  assert.deepEqual(high.core, ['As']);
+  const flush = evaluateBest('2h 5h 9h Jh Kh Ac'.split(' '));
+  assert.equal(flush.core.length, 5);
+  assert.ok(!flush.core.includes('Ac'));
 });

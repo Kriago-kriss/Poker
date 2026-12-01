@@ -1,5 +1,7 @@
 // Обработчики обычных запросов (не WebSocket). Используются и на Vercel (папка api/),
 // и в local_server.js на компьютере.
+import { Accounts, publicAccount } from './accounts.js';
+import { authenticate, loadAccount, roomHasPlayerFn } from './hub.js';
 import { storeFromEnv } from './store.js';
 import {
   botTokenFromEnv,
@@ -142,5 +144,52 @@ export async function healthHandler(req, res) {
     databaseClients: clients,
     botToken: botTokenFromEnv() !== '',
     publicUrl: publicUrlFromEnv(),
+  });
+}
+
+// Аккаунт игрока: POST /api/account { auth: { initData } | { guestId, guestName }, action, ... }
+//   action: 'get' - профиль; 'bonus' - забрать бонус; 'profile' - сменить аватарку/рамку.
+export async function accountHandler(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Нужен POST' });
+    return;
+  }
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    sendJson(res, 400, { ok: false, error: 'Неверный запрос' });
+    return;
+  }
+  const auth = authenticate(body.auth || {}, botTokenFromEnv(), process.env.ALLOW_GUESTS !== '0');
+  if (auth.error) {
+    sendJson(res, 200, { ok: false, error: auth.error });
+    return;
+  }
+  const store = storeFromEnv();
+  const accounts = new Accounts(store);
+  await loadAccount(store, accounts, auth);
+  const action = String(body.action || 'get');
+  let result = {};
+  if (action === 'get') {
+    await accounts.returnFromClosedTables(auth.userId, roomHasPlayerFn(store, auth.userId));
+  } else if (action === 'bonus') {
+    result = await accounts.claimBonus(auth.userId);
+  } else if (action === 'profile') {
+    result = await accounts.setProfile(
+      auth.userId,
+      typeof body.avatar === 'string' ? body.avatar : undefined,
+      typeof body.frame === 'string' ? body.frame : undefined,
+    );
+  } else {
+    sendJson(res, 200, { ok: false, error: 'Неизвестное действие' });
+    return;
+  }
+  const acc = result.account || (await accounts.get(auth.userId));
+  sendJson(res, 200, {
+    ok: !result.error,
+    error: result.error || null,
+    claimed: result.claimed || 0,
+    account: publicAccount(acc),
   });
 }
