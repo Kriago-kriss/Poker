@@ -30,7 +30,7 @@ test('счёт: покупка фишек, возврат, бонус раз в 
   assert.equal(r.amount, 7000); // не больше, чем на счету
   r = await accounts.buyIn('tg1', 'XXXX', 1000, 40);
   assert.ok(r.error);
-  await accounts.handResult('tg1', 'ABCD', 500, true, 3500);
+  await accounts.handResult('tg1', 'ABCD', 500, true);
   r = await accounts.cashOut('tg1', 'ABCD', 3500);
   assert.equal(r.account.balance, 3500);
   assert.equal(r.account.xp, 500);
@@ -38,7 +38,7 @@ test('счёт: покупка фишек, возврат, бонус раз в 
   r = await accounts.cashOut('tg1', 'ABCD', 3500);
   assert.equal(r.account.balance, 3500);
   // После проигрыша звание не падает.
-  await accounts.handResult('tg1', 'EFGH', -2000, false, 5000);
+  await accounts.handResult('tg1', 'EFGH', -2000, false);
   const now = await accounts.get('tg1');
   assert.equal(now.xp, 500);
   assert.equal(now.net, -1500);

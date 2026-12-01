@@ -1216,7 +1216,9 @@ class _TableScreenState extends State<TableScreen> {
             borderRadius: BorderRadius.circular(20),
             border: Border.all(color: d.goldFrame ? d.accent2 : d.surfaceBorder, width: 1.2),
           ),
-          child: Row(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               const ChipStack(width: 16, count: 2),
@@ -1228,6 +1230,7 @@ class _TableScreenState extends State<TableScreen> {
                 style: TextStyle(color: d.text, fontSize: 17, fontWeight: FontWeight.w800),
               ),
             ],
+          ),
           ),
         ));
         column.add(const SizedBox(height: 10));
@@ -1266,13 +1269,17 @@ class _TableScreenState extends State<TableScreen> {
               children: [
                 Icon(Icons.visibility_rounded, color: myGlow(d), size: 16),
                 const SizedBox(width: 6),
-                EveryFrame(builder: (context) {
-                  int left = max(0, revealDeadline - DateTime.now().millisecondsSinceEpoch);
-                  return Text(
-                    'Вскрытие карт · ${(left / 1000).ceil()} с',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: d.text),
-                  );
-                }),
+                Flexible(
+                  child: EveryFrame(builder: (context) {
+                    int left = max(0, revealDeadline - DateTime.now().millisecondsSinceEpoch);
+                    return Text(
+                      'Вскрытие · ${(left / 1000).ceil()} с',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: d.text),
+                    );
+                  }),
+                ),
               ],
             ),
           ),

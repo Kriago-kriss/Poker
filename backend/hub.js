@@ -642,9 +642,8 @@ export class GameHub {
         }
         const delta = p.stack - p.handStack;
         const win = p.wonLastHand > 0;
-        const stack = p.stack;
         jobs.push(async () => {
-          const r = await this.accounts.handResult(p.id, code, delta, win, stack);
+          const r = await this.accounts.handResult(p.id, code, delta, win);
           if (r.levelAfter && r.levelAfter !== r.levelBefore) {
             await this.setPlayerLevel(code, p.id, r.levelAfter);
           }

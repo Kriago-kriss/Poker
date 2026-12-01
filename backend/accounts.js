@@ -235,8 +235,10 @@ export class Accounts {
     });
   }
 
-  // Итог раздачи: статистика, звание, сколько фишек осталось за столом.
-  async handResult(userId, code, delta, win, stack) {
+  // Итог раздачи: статистика, звание и сколько фишек теперь за столом.
+  // Фишки за столом меняем на delta (а не записываем остаток): докупка могла
+  // случиться раньше, чем сюда дошёл итог раздачи.
+  async handResult(userId, code, delta, win) {
     return this.mutate(userId, (acc, now) => {
       const before = levelInfo(acc.xp).level;
       acc.hands += 1;
@@ -253,8 +255,10 @@ export class Accounts {
         acc.xp = acc.net;
       }
       // Запись о столе только обновляем: если игрок уже ушёл, фишки ему уже вернули.
-      if (acc.tables[code]) {
-        acc.tables[code] = { stack, at: now };
+      const entry = acc.tables[code];
+      if (entry) {
+        entry.stack = Math.max(0, entry.stack + delta);
+        entry.at = now;
       }
       return { levelBefore: before, levelAfter: levelInfo(acc.xp).level };
     });
