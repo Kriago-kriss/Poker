@@ -375,7 +375,7 @@ void paintChip(Canvas canvas, Offset origin, double w, Color main, Color stripe,
   );
   if (spade) {
     TextPainter painter = TextPainter(
-      text: TextSpan(text: '♠', style: TextStyle(color: stripe, fontSize: w * 0.3)),
+      text: TextSpan(text: '♠', style: TextStyle(color: stripe, fontSize: w * 0.3, fontFamily: 'PokerSymbols')),
       textDirection: TextDirection.ltr,
     );
     painter.layout();
