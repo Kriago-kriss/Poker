@@ -256,6 +256,7 @@ class PlayerAvatar extends StatelessWidget {
   final int colorIndex;
   final double size;
   final bool highlighted;
+  final String imageUrl; // фото из Telegram (через наш сервер) или пусто
 
   const PlayerAvatar({
     super.key,
@@ -263,6 +264,7 @@ class PlayerAvatar extends StatelessWidget {
     required this.colorIndex,
     this.size = 44,
     this.highlighted = false,
+    this.imageUrl = '',
   });
 
   @override
@@ -280,6 +282,16 @@ class PlayerAvatar extends StatelessWidget {
     } else if (d.goldFrame) {
       ringWidth = 2;
     }
+    Widget letterWidget = Center(
+      child: Text(
+        letter,
+        style: TextStyle(
+          color: d.avatarText,
+          fontSize: size * 0.45,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
     return Container(
       width: size,
       height: size,
@@ -295,13 +307,21 @@ class PlayerAvatar extends StatelessWidget {
           BoxShadow(color: Color(0x55000000), blurRadius: 4, offset: Offset(0, 2)),
         ],
       ),
-      child: Text(
-        letter,
-        style: TextStyle(
-          color: d.avatarText,
-          fontSize: size * 0.45,
-          fontWeight: FontWeight.w800,
-        ),
+      child: imageUrl.isEmpty ? letterWidget : photo(letterWidget),
+    );
+  }
+
+  // Фото игрока; если не загрузилось - буква.
+  Widget photo(Widget fallback) {
+    return ClipOval(
+      child: Image.network(
+        Uri.base.resolve(imageUrl).toString(),
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (BuildContext context, Object error, StackTrace? stack) {
+          return fallback;
+        },
       ),
     );
   }

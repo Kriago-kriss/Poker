@@ -13,11 +13,11 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  Future<void> chooseDesign(PokerDesign design) async {
+  void chooseDesign(PokerDesign design) {
     currentDesign.value = design;
-    SavedSettings settings = await SavedSettings.load();
+    SavedSettings settings = SavedSettings.load();
     settings.design = design.id;
-    await settings.save();
+    settings.save();
   }
 
   @override

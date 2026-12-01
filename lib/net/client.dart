@@ -1,114 +1,110 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
-import 'server.dart';
+import '../platform/bridge.dart';
+import '../storage.dart';
 
-// Подключение телефона к столу. Само переподключается, если связь пропала.
+// Адрес игрового сервера: тот же сайт, откуда открыта игра.
+String serverSocketUrl() {
+  Uri page = Uri.base;
+  String scheme = page.scheme == 'https' ? 'wss' : 'ws';
+  String port = page.hasPort ? ':${page.port}' : '';
+  return '$scheme://${page.host}$port/ws';
+}
+
+// Сообщение для входа: из Telegram (с подписью) или как гость.
+Map<String, dynamic> helloMessage() {
+  TelegramInfo telegram = readTelegram();
+  if (telegram.inTelegram) {
+    return {'type': 'hello', 'initData': telegram.initData};
+  }
+  SavedSettings settings = SavedSettings.load();
+  return {'type': 'hello', 'guestId': settings.guestId, 'guestName': settings.name};
+}
+
+// Подключение к серверу. Само переподключается, если связь пропала.
 class PokerClient {
-  final String host; // IP телефона хозяина стола
-  final String playerId;
-  final String name;
-  final String hostToken; // пустая строка, если это не хозяин
+  final String url;
+  final Map<String, dynamic> hello;
+  Map<String, dynamic> enter; // create (новый стол) или join (вход по коду)
 
-  WebSocket? socket;
+  GameSocket? socket;
   bool connected = false;
   bool closedByUser = false;
   Timer? retryTimer;
+  Timer? pingTimer;
+  String botUsername = '';
 
   // Что делать при событиях (задаёт экран стола).
   void Function(Map<String, dynamic> state)? onState;
   void Function(String message)? onError;
-  void Function(String message)? onFatal; // стол закрыт или нас убрали
+  void Function(String message)? onFatal; // стол не найден, нас убрали и т.п.
   void Function(bool connected)? onConnectionChanged;
 
-  PokerClient({
-    required this.host,
-    required this.playerId,
-    required this.name,
-    required this.hostToken,
-  });
+  PokerClient({required this.url, required this.hello, required this.enter});
 
-  Future<void> connect() async {
+  void connect() {
     if (closedByUser) {
       return;
     }
-    WebSocket ws;
-    try {
-      ws = await WebSocket.connect('ws://$host:$pokerPort/ws').timeout(const Duration(seconds: 5));
-    } catch (e) {
-      connectionLost();
-      return;
-    }
-    if (closedByUser) {
-      ws.close();
-      return;
-    }
-    socket = ws;
-    ws.pingInterval = const Duration(seconds: 5);
-    connected = true;
-    onConnectionChanged?.call(true);
-    send({'type': 'join', 'id': playerId, 'name': name, 'token': hostToken});
-
-    bool finished = false;
-    ws.listen(
-      (data) {
-        handleMessage(data);
-      },
-      onDone: () {
-        if (!finished) {
-          finished = true;
-          connectionLost();
-        }
-      },
-      onError: (error) {
-        if (!finished) {
-          finished = true;
-          connectionLost();
-        }
-      },
-      cancelOnError: true,
-    );
+    GameSocket s = GameSocket(url);
+    socket = s;
+    s.onOpen = () {
+      connected = true;
+      onConnectionChanged?.call(true);
+      send(hello);
+      send(enter);
+    };
+    s.onMessage = handleMessage;
+    s.onClose = () {
+      if (socket != s) {
+        return;
+      }
+      socket = null;
+      if (connected) {
+        connected = false;
+        onConnectionChanged?.call(false);
+      }
+      if (!closedByUser) {
+        retryTimer?.cancel();
+        retryTimer = Timer(const Duration(seconds: 2), connect);
+      }
+    };
+    // Раз в 25 секунд «пингуем» сервер, чтобы бесплатный хостинг не уснул посреди игры.
+    pingTimer ??= Timer.periodic(const Duration(seconds: 25), (timer) {
+      send({'type': 'ping'});
+    });
   }
 
-  void handleMessage(dynamic data) {
+  void handleMessage(String data) {
     Map<String, dynamic> msg;
     try {
-      msg = jsonDecode(data as String) as Map<String, dynamic>;
+      msg = jsonDecode(data) as Map<String, dynamic>;
     } catch (e) {
       return;
     }
     String type = (msg['type'] ?? '').toString();
     if (type == 'state') {
+      // Стол создан - при переподключении входим в него по коду, а не создаём новый.
+      Object? code = msg['code'];
+      if (enter['type'] == 'create' && code is String) {
+        enter = {'type': 'join', 'code': code};
+      }
       onState?.call(msg);
+    } else if (type == 'welcome') {
+      botUsername = (msg['botUsername'] ?? '').toString();
     } else if (type == 'error') {
       onError?.call((msg['message'] ?? '').toString());
-    } else if (type == 'fatal' || type == 'closed') {
+    } else if (type == 'fatal') {
       close();
       onFatal?.call((msg['message'] ?? '').toString());
-    }
-  }
-
-  void connectionLost() {
-    socket = null;
-    if (connected) {
-      connected = false;
-      onConnectionChanged?.call(false);
-    }
-    if (!closedByUser) {
-      retryTimer?.cancel();
-      retryTimer = Timer(const Duration(seconds: 2), () {
-        connect();
-      });
+    } else if (type == 'left') {
+      close();
     }
   }
 
   void send(Map<String, dynamic> msg) {
-    try {
-      socket?.add(jsonEncode(msg));
-    } catch (e) {
-      // Связи нет - сообщение потеряется, после переподключения придёт свежее состояние.
-    }
+    socket?.send(jsonEncode(msg));
   }
 
   void sendAction(String action, int amount) {
@@ -118,6 +114,7 @@ class PokerClient {
   void close() {
     closedByUser = true;
     retryTimer?.cancel();
+    pingTimer?.cancel();
     socket?.close();
     socket = null;
     connected = false;

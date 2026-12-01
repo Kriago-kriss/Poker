@@ -1,8 +1,8 @@
 // Простые проверки правил игры. Запуск: flutter test
 import 'package:flutter_test/flutter_test.dart';
-import 'package:poker_friends/game/cards.dart';
-import 'package:poker_friends/game/hand_eval.dart';
-import 'package:poker_friends/game/table.dart';
+import 'package:poker_engine/cards.dart';
+import 'package:poker_engine/hand_eval.dart';
+import 'package:poker_engine/table.dart';
 
 List<PlayingCard> cards(String text) {
   List<PlayingCard> result = [];

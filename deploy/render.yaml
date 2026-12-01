@@ -1,0 +1,14 @@
+# Настройка для Render (New → Blueprint). Токен бота вводится при создании.
+services:
+  - type: web
+    name: poker-telegram
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: deploy
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: BOT_TOKEN
+        sync: false

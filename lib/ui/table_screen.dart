@@ -4,20 +4,16 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../game/cards.dart';
-import '../game/hand_eval.dart';
-import '../game/table.dart' show maxSeats;
+import 'package:poker_engine/cards.dart';
+import 'package:poker_engine/hand_eval.dart';
+import 'package:poker_engine/table.dart' show maxSeats;
+
 import '../net/client.dart';
-import '../net/discovery.dart';
-import '../net/invite_code.dart';
-import '../net/server.dart';
+import '../platform/bridge.dart';
 import 'card_widget.dart';
 import 'design.dart';
 import 'settings_screen.dart';
 import 'widgets.dart';
-
-// Канал к Android-коду: открыть окно «Поделиться».
-const MethodChannel shareChannel = MethodChannel('poker_friends/share');
 
 // 1480 -> "1 480"
 String formatChips(int value) {
@@ -40,25 +36,16 @@ String formatChips(int value) {
 // Экран стола: до начала игры - «комната» с кодом приглашения, потом - сам стол.
 // Всё, что здесь показывается, приходит от сервера в state.
 class TableScreen extends StatefulWidget {
-  final String host;
-  final String playerId;
-  final String name;
-  final String hostToken;
-  final PokerServer? server; // есть только у хозяина стола
+  // С чем входим на сервер: {'type': 'create', ...настройки} или {'type': 'join', 'code': 'K7M4'}.
+  final Map<String, dynamic> enter;
 
   // Только для скриншотов в тестах: готовое состояние стола без подключения.
   final Map<String, dynamic>? previewState;
-  final List<String>? previewIps;
 
   const TableScreen({
     super.key,
-    required this.host,
-    required this.playerId,
-    required this.name,
-    required this.hostToken,
-    required this.server,
+    required this.enter,
     this.previewState,
-    this.previewIps,
   });
 
   @override
@@ -70,7 +57,6 @@ class _TableScreenState extends State<TableScreen> {
   Map<String, dynamic>? state;
   bool connected = false;
   bool leaving = false;
-  List<String> myIps = [];
   Timer? ticker;
 
   // Таймер хода.
@@ -83,18 +69,13 @@ class _TableScreenState extends State<TableScreen> {
   double raiseValue = 0;
   String actionsKey = '';
 
-  bool get isHost {
-    return widget.server != null;
-  }
-
   @override
   void initState() {
     super.initState();
     client = PokerClient(
-      host: widget.host,
-      playerId: widget.playerId,
-      name: widget.name,
-      hostToken: widget.hostToken,
+      url: serverSocketUrl(),
+      hello: helloMessage(),
+      enter: widget.enter,
     );
     client.onState = handleState;
     client.onError = showMessage;
@@ -108,7 +89,6 @@ class _TableScreenState extends State<TableScreen> {
     };
     if (widget.previewState != null) {
       connected = true;
-      myIps = widget.previewIps ?? [];
       WidgetsBinding.instance.addPostFrameCallback((Duration time) {
         handleState(widget.previewState!);
       });
@@ -122,10 +102,6 @@ class _TableScreenState extends State<TableScreen> {
         setState(() {});
       }
     });
-
-    if (isHost) {
-      loadIps();
-    }
   }
 
   // Хозяин ли этот телефон (так говорит сервер).
@@ -133,20 +109,10 @@ class _TableScreenState extends State<TableScreen> {
     return state != null && state!['isHost'] == true;
   }
 
-  Future<void> loadIps() async {
-    List<String> ips = await myIpAddresses();
-    if (mounted) {
-      setState(() {
-        myIps = ips;
-      });
-    }
-  }
-
   @override
   void dispose() {
     ticker?.cancel();
     client.close();
-    widget.server?.stop();
     super.dispose();
   }
 
@@ -164,6 +130,7 @@ class _TableScreenState extends State<TableScreen> {
     bool myNewTurn = actions != null && newActionsKey != actionsKey;
     if (myNewTurn) {
       HapticFeedback.mediumImpact();
+      telegramHaptic('medium');
     }
     double minRaiseTo = 0;
     if (actions != null) {
@@ -243,8 +210,8 @@ class _TableScreenState extends State<TableScreen> {
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Выйти из-за стола?'),
-          content: Text(isHost
-              ? 'Вы хозяин стола: игра закончится у всех игроков.'
+          content: Text(hostView()
+              ? 'Ваше место освободится, а хозяином стола станет другой игрок.'
               : 'Ваше место за столом освободится.'),
           actions: [
             TextButton(
@@ -275,23 +242,19 @@ class _TableScreenState extends State<TableScreen> {
   }
 
   String inviteCode() {
-    if (hostView()) {
-      if (myIps.isEmpty) {
-        return '····';
-      }
-      return inviteCodeFromIp(myIps.first);
+    if (state == null) {
+      return '····';
     }
-    return inviteCodeFromIp(widget.host);
+    return (state!['code'] ?? '····').toString();
   }
 
-  String hostIp() {
-    if (hostView()) {
-      if (myIps.isEmpty) {
-        return '';
-      }
-      return myIps.first;
+  // Ссылка-приглашение: открывает игру прямо за этим столом.
+  String inviteLink() {
+    String code = inviteCode();
+    if (client.botUsername.isNotEmpty) {
+      return 'https://t.me/${client.botUsername}?startapp=$code';
     }
-    return widget.host;
+    return '${Uri.base.origin}/?room=$code';
   }
 
   Future<void> copyCode() async {
@@ -299,19 +262,18 @@ class _TableScreenState extends State<TableScreen> {
     showMessage('Код ${inviteCode()} скопирован');
   }
 
+  // «Пригласить»: окно Telegram «Переслать в чат» с ссылкой на стол.
   Future<void> invite() async {
     String tableName = '';
     if (state != null) {
       tableName = state!['tableName'] as String;
     }
-    String text = 'Заходи играть в покер «$tableName»!\n'
-        'Открой приложение «Покер» → «Войти по коду» → ${inviteCode()}\n'
-        'Нужно быть в той же Wi-Fi сети.';
-    try {
-      await shareChannel.invokeMethod('shareText', {'text': text});
-    } catch (e) {
-      // Окно «Поделиться» недоступно - просто копируем текст.
-      await Clipboard.setData(ClipboardData(text: text));
+    String link = inviteLink();
+    String text = 'Заходи играть в покер «$tableName»! Код стола: ${inviteCode()}';
+    String shareUrl = 'https://t.me/share/url?url=${Uri.encodeComponent(link)}&text=${Uri.encodeComponent(text)}';
+    if (!telegramOpenLink(shareUrl)) {
+      // Не в Telegram - просто копируем приглашение.
+      await Clipboard.setData(ClipboardData(text: '$text\n$link'));
       showMessage('Приглашение скопировано — отправьте его друзьям');
     }
   }
@@ -410,7 +372,7 @@ class _TableScreenState extends State<TableScreen> {
       }
       addTile(Icons.toll_outlined, 'Изменить блайнды', showBlindsDialog);
       addTile(Icons.person_remove_outlined, 'Убрать игрока', showKickDialog);
-      addTile(Icons.wifi, 'Код и адрес стола', showAddress);
+      addTile(Icons.qr_code_2, 'Код стола', showCode);
     }
     if (me != null && s['gameStarted'] == true) {
       if (me['sittingOut'] == true) {
@@ -507,7 +469,7 @@ class _TableScreenState extends State<TableScreen> {
         List<Widget> options = [];
         for (dynamic item in players) {
           Map<String, dynamic> p = item as Map<String, dynamic>;
-          if (p['id'] == widget.playerId) {
+          if (p['id'] == state!['you']) {
             continue;
           }
           String status = p['connected'] == true ? '' : ' (не в сети)';
@@ -532,17 +494,28 @@ class _TableScreenState extends State<TableScreen> {
     }
   }
 
-  void showAddress() {
+  void showCode() {
     showDialog<void>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Как подключиться'),
-          content: Text(
-            'Код: ${inviteCode()}\n\nИли вход по IP:\n${myIps.isEmpty ? 'нет сети' : myIps.join('\n')}',
-            style: const TextStyle(fontSize: 17),
+          title: const Text('Код стола'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(inviteCode(), style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w900, letterSpacing: 4)),
+              const SizedBox(height: 8),
+              const Text('Друзья нажимают «Войти по коду» и вводят его.'),
+            ],
           ),
           actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                invite();
+              },
+              child: const Text('Пригласить'),
+            ),
             TextButton(
               onPressed: () {
                 Navigator.of(dialogContext).pop();
@@ -724,7 +697,12 @@ class _TableScreenState extends State<TableScreen> {
         ),
         child: Row(
           children: [
-            PlayerAvatar(name: p['name'] as String, colorIndex: p['seat'] as int, size: 48),
+            PlayerAvatar(
+              name: p['name'] as String,
+              colorIndex: p['seat'] as int,
+              size: 48,
+              imageUrl: (p['avatar'] ?? '').toString(),
+            ),
             const SizedBox(width: 14),
             Expanded(
               child: Text(
@@ -759,7 +737,6 @@ class _TableScreenState extends State<TableScreen> {
       );
     }
 
-    String ip = hostIp();
     List<Widget> items = [
       Panel(
         padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
@@ -781,7 +758,6 @@ class _TableScreenState extends State<TableScreen> {
                 ),
               ],
             ),
-            if (ip.isNotEmpty) Text('IP: $ip', style: TextStyle(color: d.textMuted, fontSize: 12)),
           ],
         ),
       ),
@@ -991,7 +967,7 @@ class _TableScreenState extends State<TableScreen> {
     }
     if (s['paused'] == true) {
       column.add(const SizedBox(height: 6));
-      column.add(Text('⏸ Пауза', style: TextStyle(color: d.text)));
+      column.add(Text('Пауза', style: TextStyle(color: d.text)));
     }
     // Не залезаем на места игроков по бокам.
     double maxWidth = w - 2 * seatW - 12;
@@ -1128,7 +1104,13 @@ class _TableScreenState extends State<TableScreen> {
       alignment: Alignment.topCenter,
       children: [
         Padding(padding: const EdgeInsets.only(top: avatar * 0.66), child: pill),
-        PlayerAvatar(name: p['name'] as String, colorIndex: p['seat'] as int, size: avatar, highlighted: isTurn),
+        PlayerAvatar(
+          name: p['name'] as String,
+          colorIndex: p['seat'] as int,
+          size: avatar,
+          highlighted: isTurn,
+          imageUrl: (p['avatar'] ?? '').toString(),
+        ),
         if (isDealer) Positioned(right: -4, top: avatar * 0.5, child: dealerBadge()),
       ],
     );

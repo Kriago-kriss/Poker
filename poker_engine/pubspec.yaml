@@ -1,0 +1,7 @@
+name: poker_engine
+description: "Правила техасского холдема: колода, комбинации, ставки, банки"
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: ^3.5.0

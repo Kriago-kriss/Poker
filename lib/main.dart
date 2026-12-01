@@ -1,17 +1,34 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import 'platform/bridge.dart';
 import 'storage.dart';
 import 'ui/design.dart';
 import 'ui/home_screen.dart';
 
-Future<void> main() async {
+// Навигатор нужен кнопке «Назад» в шапке Telegram.
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
+String colorToHex(Color color) {
+  int rgb = color.toARGB32() & 0xFFFFFF;
+  return '#${rgb.toRadixString(16).padLeft(6, '0')}';
+}
+
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // Игра только в вертикальной ориентации.
-  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   // Сразу включаем дизайн, который игрок выбрал в прошлый раз.
-  SavedSettings settings = await SavedSettings.load();
+  SavedSettings settings = SavedSettings.load();
   currentDesign.value = designById(settings.design);
+
+  // Telegram: на весь экран, цвет шапки под дизайн, кнопка «Назад».
+  telegramSetup();
+  telegramSetColors(colorToHex(currentDesign.value.background));
+  currentDesign.addListener(() {
+    telegramSetColors(colorToHex(currentDesign.value.background));
+  });
+  telegramOnBackButton(() {
+    navigatorKey.currentState?.maybePop();
+  });
+
   runApp(const PokerApp());
 }
 
@@ -28,9 +45,41 @@ class PokerApp extends StatelessWidget {
           title: 'Покер с друзьями',
           debugShowCheckedModeBanner: false,
           theme: buildTheme(design),
+          navigatorKey: navigatorKey,
+          navigatorObservers: [BackButtonObserver()],
           home: const HomeScreen(),
         );
       },
     );
+  }
+}
+
+// Показывает кнопку «Назад» в шапке Telegram, когда есть куда возвращаться.
+class BackButtonObserver extends NavigatorObserver {
+  void refresh() {
+    WidgetsBinding.instance.addPostFrameCallback((Duration time) {
+      NavigatorState? nav = navigatorKey.currentState;
+      telegramSetBackButton(nav != null && nav.canPop());
+    });
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    refresh();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    refresh();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    refresh();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    refresh();
   }
 }

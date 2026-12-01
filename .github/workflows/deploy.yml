@@ -1,0 +1,61 @@
+# Собирает игру для Telegram и кладёт готовую сборку в ветку deploy.
+# Render следит за этой веткой и сам обновляет игру на сервере.
+name: Сборка для Telegram
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Самопроверка сервера
+        run: |
+          cd server
+          dart pub get
+          dart run tool/selftest.dart
+
+      - name: Сервер
+        run: |
+          mkdir -p out
+          cd server
+          dart compile exe bin/server.dart -o ../out/poker_server
+
+      - name: Игра (веб-версия)
+        run: |
+          flutter pub get
+          flutter test test/widget_test.dart
+          flutter build web --release --no-web-resources-cdn
+          cp -r build/web out/web
+          find out/web -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.wasm' -o -name '*.json' -o -name '*.html' -o -name '*.ttf' -o -name '*.otf' -o -name '*.css' \) -exec gzip -k -9 {} \;
+          cp deploy/Dockerfile deploy/render.yaml out/
+          du -sh out/web
+
+      - name: Выложить в ветку deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init -q -b deploy
+          git add .
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Сборка ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" deploy
+
+      - name: Подписать старую Android-сборку
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit latest --title "Android-версия (игра по Wi-Fi)" \
+            --notes "Последняя версия Android-приложения (APK). Дальше игра развивается как Telegram Mini App." || true

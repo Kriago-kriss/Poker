@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
-import '../game/cards.dart';
+import 'package:poker_engine/cards.dart';
 import 'design.dart';
 
 // Открытая карта, нарисованная без картинок: ранг и масть.

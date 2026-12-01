@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
 
+import '../platform/bridge.dart';
 import '../storage.dart';
 import 'card_widget.dart';
 import 'create_table_screen.dart';
 import 'design.dart';
-import 'find_table_screen.dart';
+import 'join_screen.dart';
 import 'settings_screen.dart';
+import 'table_screen.dart';
 import 'widgets.dart';
+
+// Код стола из ссылки-приглашения уже использован (чтобы не входить повторно).
+bool startCodeUsed = false;
 
 // Первый экран «Свой стол»: имя игрока и две кнопки.
 class HomeScreen extends StatefulWidget {
@@ -17,23 +22,19 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  SavedSettings? settings;
+  late SavedSettings settings;
+  late TelegramInfo telegram;
   final TextEditingController nameController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    loadSettings();
-  }
-
-  Future<void> loadSettings() async {
-    SavedSettings loaded = await SavedSettings.load();
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      settings = loaded;
-      nameController.text = loaded.name;
+    settings = SavedSettings.load();
+    telegram = readTelegram();
+    nameController.text = settings.name;
+    // Открыли по ссылке-приглашению - сразу садимся за стол.
+    WidgetsBinding.instance.addPostFrameCallback((Duration time) {
+      openInvite();
     });
   }
 
@@ -43,8 +44,29 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  // Проверяем имя и сохраняем его. Возвращает false, если имя пустое.
-  Future<bool> saveName() async {
+  void openInvite() {
+    if (startCodeUsed) {
+      return;
+    }
+    startCodeUsed = true;
+    String code = telegram.startParam;
+    if (code.isEmpty) {
+      code = Uri.base.queryParameters['room'] ?? '';
+    }
+    code = code.trim().toUpperCase();
+    if (code.length != 4 || !checkName()) {
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (context) => TableScreen(enter: {'type': 'join', 'code': code}),
+    ));
+  }
+
+  // В Telegram имя берётся оттуда, а гость вводит его сам.
+  bool checkName() {
+    if (telegram.inTelegram) {
+      return true;
+    }
     String name = nameController.text.trim();
     if (name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -52,32 +74,26 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       return false;
     }
-    settings!.name = name;
-    await settings!.save();
+    settings.name = name;
+    settings.save();
     return true;
   }
 
-  Future<void> openCreate() async {
-    if (settings == null || !await saveName()) {
-      return;
-    }
-    if (!mounted) {
+  void openCreate() {
+    if (!checkName()) {
       return;
     }
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (context) => CreateTableScreen(settings: settings!),
+      builder: (context) => const CreateTableScreen(),
     ));
   }
 
-  Future<void> openJoin() async {
-    if (settings == null || !await saveName()) {
-      return;
-    }
-    if (!mounted) {
+  void openJoin() {
+    if (!checkName()) {
       return;
     }
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (context) => FindTableScreen(settings: settings!),
+      builder: (context) => const JoinScreen(),
     ));
   }
 
@@ -85,6 +101,34 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (context) => const SettingsScreen(),
     ));
+  }
+
+  Widget buildWhoAmI(PokerDesign d) {
+    if (telegram.inTelegram) {
+      String name = telegram.userName.isEmpty ? 'игрок' : telegram.userName;
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          PlayerAvatar(name: name, colorIndex: 0, size: 40),
+          const SizedBox(width: 12),
+          Text(
+            'Привет, $name!',
+            style: TextStyle(color: d.text, fontSize: 20, fontWeight: FontWeight.w700),
+          ),
+        ],
+      );
+    }
+    return TextField(
+      controller: nameController,
+      maxLength: 16,
+      textCapitalization: TextCapitalization.words,
+      style: TextStyle(color: d.text, fontSize: 17),
+      decoration: InputDecoration(
+        hintText: 'Ваше имя',
+        counterText: '',
+        prefixIcon: Icon(Icons.person_outline, color: d.accent2),
+      ),
+    );
   }
 
   @override
@@ -137,24 +181,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       const SizedBox(height: 18),
                       const HeroCards(),
                       const SizedBox(height: 22),
-                      TextField(
-                        controller: nameController,
-                        maxLength: 16,
-                        textCapitalization: TextCapitalization.words,
-                        style: TextStyle(color: d.text, fontSize: 17),
-                        decoration: InputDecoration(
-                          hintText: 'Ваше имя',
-                          counterText: '',
-                          prefixIcon: Icon(Icons.person_outline, color: d.accent2),
-                        ),
-                      ),
+                      buildWhoAmI(d),
                       const SizedBox(height: 14),
                       AccentButton(label: 'Создать стол', onPressed: openCreate),
                       const SizedBox(height: 12),
                       SecondaryButton(label: 'Войти по коду', onPressed: openJoin),
                       const SizedBox(height: 18),
                       Text(
-                        'Все телефоны — в одной Wi-Fi сети или на точке доступа одного из игроков. '
+                        'Создайте стол и отправьте друзьям приглашение в Telegram. '
                         'Игра на фишки, без денег.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 13, color: d.textMuted),

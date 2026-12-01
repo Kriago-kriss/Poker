@@ -1,17 +1,12 @@
 import 'package:flutter/material.dart';
 
-import '../game/table.dart';
-import '../net/server.dart';
-import '../storage.dart';
 import 'design.dart';
 import 'table_screen.dart';
 import 'widgets.dart';
 
-// Настройки нового стола. После «Открыть стол» этот телефон становится сервером.
+// Настройки нового стола. Стол создаётся на сервере, а друзья входят по его коду.
 class CreateTableScreen extends StatefulWidget {
-  final SavedSettings settings;
-
-  const CreateTableScreen({super.key, required this.settings});
+  const CreateTableScreen({super.key});
 
   @override
   State<CreateTableScreen> createState() => _CreateTableScreenState();
@@ -23,7 +18,6 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
   final TextEditingController smallBlindController = TextEditingController(text: '10');
   final TextEditingController bigBlindController = TextEditingController(text: '20');
   int turnSeconds = 30;
-  bool starting = false;
 
   @override
   void initState() {
@@ -44,7 +38,7 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> openTable() async {
+  void openTable() {
     String tableName = tableNameController.text.trim();
     int stack = int.tryParse(stackController.text.trim()) ?? 0;
     int smallBlind = int.tryParse(smallBlindController.text.trim()) ?? 0;
@@ -60,40 +54,16 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
       showMessage('Стартовый стек должен быть хотя бы в 2 раза больше большого блайнда');
       return;
     }
-
-    setState(() {
-      starting = true;
-    });
-    PokerTable table = PokerTable(
-      smallBlind: smallBlind,
-      bigBlind: bigBlind,
-      startStack: stack,
-      turnSeconds: turnSeconds,
-    );
-    String hostToken = randomId();
-    PokerServer server = PokerServer(tableName: tableName, hostToken: hostToken, table: table);
-    try {
-      await server.start();
-    } catch (e) {
-      setState(() {
-        starting = false;
-      });
-      showMessage('Не удалось открыть стол: $e');
-      return;
-    }
-    if (!mounted) {
-      await server.stop();
-      return;
-    }
-    // Заменяем этот экран на экран стола.
+    // Заменяем этот экран на экран стола - он и создаст стол на сервере.
     Navigator.of(context).pushReplacement(MaterialPageRoute(
-      builder: (context) => TableScreen(
-        host: '127.0.0.1',
-        playerId: widget.settings.playerId,
-        name: widget.settings.name,
-        hostToken: hostToken,
-        server: server,
-      ),
+      builder: (context) => TableScreen(enter: {
+        'type': 'create',
+        'tableName': tableName,
+        'smallBlind': smallBlind,
+        'bigBlind': bigBlind,
+        'startStack': stack,
+        'turnSeconds': turnSeconds,
+      }),
     ));
   }
 
@@ -178,12 +148,12 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
               AccentButton(
                 label: 'Открыть стол',
                 icon: Icons.play_arrow_rounded,
-                onPressed: starting ? null : openTable,
+                onPressed: openTable,
               ),
               const SizedBox(height: 16),
               Text(
-                'Ваш телефон станет «столом»: друзья подключатся к нему по Wi-Fi. '
-                'Не закрывайте приложение, пока идёт игра.',
+                'После создания стола появится код и кнопка «Пригласить» — '
+                'отправьте приглашение друзьям в Telegram.',
                 style: TextStyle(color: d.textMuted),
               ),
             ],

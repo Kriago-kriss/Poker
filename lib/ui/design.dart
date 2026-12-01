@@ -38,7 +38,7 @@ class PokerDesign extends ThemeExtension<PokerDesign> {
   final Color avatarText;
   final Color avatarRing;
 
-  final String? fontFamily;
+  final String fontFamily;
   final List<String> fontFallback;
   final bool goldFrame; // тонкая золотая рамка вокруг экрана
   final bool serifTitles;
@@ -134,8 +134,8 @@ const PokerDesign neonDesign = PokerDesign(
   ],
   avatarText: Color(0xFF1A1A1A),
   avatarRing: Color(0xFFD4F75A),
-  fontFamily: null,
-  fontFallback: [],
+  fontFamily: 'Roboto',
+  fontFallback: ['PokerSymbols'],
   goldFrame: false,
   serifTitles: false,
 );
@@ -171,8 +171,8 @@ const PokerDesign classicDesign = PokerDesign(
   avatarColors: [Color(0xFF3B2A1A)],
   avatarText: Color(0xFFE8C987),
   avatarRing: Color(0xFFD4AF6A),
-  fontFamily: 'serif',
-  fontFallback: ['Noto Serif', 'Georgia', 'Times New Roman'],
+  fontFamily: 'PokerSerif',
+  fontFallback: ['PokerSymbols', 'Roboto'],
   goldFrame: true,
   serifTitles: true,
 );
@@ -232,7 +232,7 @@ ThemeData buildTheme(PokerDesign d) {
         color: d.text,
         fontSize: 21,
         fontWeight: FontWeight.w800,
-        fontFamily: d.fontFamily ?? 'Roboto',
+        fontFamily: d.fontFamily,
         fontFamilyFallback: d.fontFallback,
       ),
     ),

@@ -9,9 +9,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:poker_friends/game/table.dart';
-import 'package:poker_friends/ui/create_table_screen.dart';
+import 'package:poker_engine/table.dart';
 import 'package:poker_friends/storage.dart';
+import 'package:poker_friends/ui/create_table_screen.dart';
+import 'package:poker_friends/ui/join_screen.dart';
 import 'package:poker_friends/ui/design.dart';
 import 'package:poker_friends/ui/home_screen.dart';
 import 'package:poker_friends/ui/settings_screen.dart';
@@ -53,15 +54,8 @@ Future<void> shot(WidgetTester tester, String name) async {
 }
 
 TableScreen preview(Map<String, dynamic> state) {
-  return TableScreen(
-    host: '192.168.1.37',
-    playerId: 'me',
-    name: 'Коля',
-    hostToken: '',
-    server: null,
-    previewState: state,
-    previewIps: const ['192.168.1.37'],
-  );
+  state['code'] = 'K7M4';
+  return TableScreen(enter: const {'type': 'join', 'code': 'K7M4'}, previewState: state);
 }
 
 PokerTable makeTable() {
@@ -99,21 +93,14 @@ bool skipScreens = Platform.environment['SCREENSHOTS'] != '1';
 void main() {
   setUpAll(() async {
     String fonts = Platform.environment['MATERIAL_FONTS'] ?? '';
-    await loadFont('Roboto', [
-      '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-      '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
-    ]);
-    await loadFont('serif', [
-      '/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf',
-      '/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf',
-    ]);
-    await loadFont('Noto Serif', [
-      '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-    ]);
+    // Те же шрифты, что и в игре.
+    await loadFont('Roboto', ['fonts/Roboto-Regular.ttf', 'fonts/Roboto-Bold.ttf', 'fonts/Roboto-Black.ttf']);
+    await loadFont('PokerSerif', ['fonts/DejaVuSerif.ttf', 'fonts/DejaVuSerif-Bold.ttf']);
+    await loadFont('PokerSymbols', ['fonts/PokerSymbols.ttf']);
     await loadFont('MaterialIcons', ['$fonts/MaterialIcons-Regular.otf']);
     SavedSettings.instance = SavedSettings()
       ..name = 'Коля'
-      ..playerId = 'me';
+      ..guestId = 'me';
   });
 
   for (PokerDesign design in allDesigns) {
@@ -127,8 +114,15 @@ void main() {
 
     testWidgets('$id create', skip: skipScreens, (WidgetTester tester) async {
       await setPhone(tester);
-      await tester.pumpWidget(app(design, CreateTableScreen(settings: SavedSettings.instance!)));
+      await tester.pumpWidget(app(design, const CreateTableScreen()));
       await shot(tester, '${id}_2_create');
+    });
+
+    testWidgets('$id join', skip: skipScreens, (WidgetTester tester) async {
+      await setPhone(tester);
+      await tester.pumpWidget(app(design, const JoinScreen()));
+      await tester.enterText(find.byType(TextField), 'k7m4');
+      await shot(tester, '${id}_2b_join');
     });
 
     testWidgets('$id lobby', skip: skipScreens, (WidgetTester tester) async {

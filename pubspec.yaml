@@ -1,7 +1,7 @@
 name: poker_friends
-description: "Покер с друзьями по Wi-Fi (техасский холдем)"
+description: "Покер с друзьями — Telegram Mini App (техасский холдем)"
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+1
 
 environment:
   sdk: ^3.5.0
@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  poker_engine:
+    path: poker_engine
 
 dev_dependencies:
   flutter_test:
@@ -16,3 +18,20 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # Свои шрифты, чтобы игра не скачивала их из интернета.
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: fonts/Roboto-Regular.ttf
+        - asset: fonts/Roboto-Bold.ttf
+          weight: 700
+        - asset: fonts/Roboto-Black.ttf
+          weight: 900
+    - family: PokerSerif
+      fonts:
+        - asset: fonts/DejaVuSerif.ttf
+        - asset: fonts/DejaVuSerif-Bold.ttf
+          weight: 700
+    - family: PokerSymbols
+      fonts:
+        - asset: fonts/PokerSymbols.ttf

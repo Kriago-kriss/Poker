@@ -22,3 +22,4 @@ android/app/profile
 android/app/release
 **/GeneratedPluginRegistrant.*
 test/screens/
+out/
