@@ -390,8 +390,8 @@ async function main() {
       }
     }
     const mine = s.players.find((p) => p.id === s.you);
-    if (s.stage === 'showdown' && mine && mine.mustReveal && rnd(10) < 7) {
-      // Чаще открываем сами, иногда ждём, пока карты откроются по времени.
+    if (s.stage === 'showdown' && mine && mine.mustReveal && bot.index !== 4 && rnd(10) < 7) {
+      // Чаще открываем сами; гость 4 никогда не открывает - его карты должны открыться по времени.
       setTimeout(() => bot.send({ type: 'reveal' }), rnd(30));
     }
     if (s.stage === 'showdown') {

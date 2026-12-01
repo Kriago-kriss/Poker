@@ -125,6 +125,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> openPage(Widget page) async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (context) => page));
     loadAccount();
+    // Фишки со стола возвращаются на счёт за секунду-другую - обновим ещё раз.
+    Future<void>.delayed(const Duration(milliseconds: 1800), () {
+      if (mounted) {
+        loadAccount();
+      }
+    });
   }
 
   void openProfile() {

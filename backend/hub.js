@@ -472,7 +472,7 @@ export class GameHub {
     room.timer = null;
     const doc = room.doc;
     let due = 0;
-    for (const at of [doc.turnDeadline, doc.runoutAt, doc.nextHandAt]) {
+    for (const at of [doc.turnDeadline, doc.runoutAt, doc.nextHandAt, doc.revealAt]) {
       if (at && (due === 0 || at < due)) {
         due = at;
       }
@@ -637,7 +637,8 @@ export class GameHub {
     const jobs = [];
     if (t.stage === 'handover' && (before.stage !== 'handover' || before.handNumber !== t.handNumber)) {
       for (const p of t.players) {
-        if (!p.inHand) {
+        // handStack > 0 у каждого, кто сел в раздачу (0 - стол из старой версии сервера).
+        if (!p.inHand || !(p.handStack > 0)) {
           continue;
         }
         const delta = p.stack - p.handStack;
