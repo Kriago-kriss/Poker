@@ -628,7 +628,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           SizedBox(
             width: 70,
             child: Text(
-              !owned ? '${f.title}\nпо промокоду' : (locked ? 'с ${f.minLevel} ур.' : f.title),
+              !owned ? '${f.title}\nпромокод' : (locked ? 'с ${f.minLevel} ур.' : f.title),
               textAlign: TextAlign.center,
               maxLines: 2,
               style: TextStyle(color: locked ? d.textMuted : d.text, fontSize: 11, height: 1.1),

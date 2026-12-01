@@ -140,7 +140,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       style: TextStyle(color: d.text, fontSize: 17, letterSpacing: 1),
                       onSubmitted: (String value) => redeem(),
                       decoration: InputDecoration(
-                        hintText: 'Введите промокод',
+                        hintText: 'Промокод',
                         prefixIcon: Icon(Icons.redeem_rounded, color: d.accent2),
                       ),
                     ),
