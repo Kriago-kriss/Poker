@@ -284,7 +284,7 @@ export class GameHub {
       await this.joinRoom(c, code);
       return;
     }
-    if (c.code !== '' && c.joined) {
+    if (c.code !== '' && (c.joined || c.retired)) {
       await this.roomMessage(c, type, msg);
     }
   }
@@ -453,7 +453,7 @@ export class GameHub {
           continue;
         }
         if (live) {
-          this.dropConnection(c, 'Вы открыли этот стол в другом окне');
+          this.retireConnection(c);
           continue;
         }
         if (!player || player.leaving) {
@@ -486,6 +486,23 @@ export class GameHub {
     this.fatal(c, message);
     c.ws.close();
     this.closeRoomIfEmpty(code).catch(() => {});
+  }
+
+  // Игрок вошёл за стол с другого подключения: из второго окна или через новое подключение,
+  // которое приложение открывает заранее раз в несколько минут. Старое подключение больше
+  // не получает стол, но его ходы ещё принимаем: приложение могло отправить ход за мгновение
+  // до перехода на новое подключение.
+  retireConnection(c) {
+    const room = this.rooms.get(c.code);
+    if (room) {
+      room.conns.delete(c);
+    }
+    c.joined = false;
+    c.retired = true;
+    this.fatal(c, 'Вы открыли этот стол в другом окне');
+    // Приложение само закроет старое подключение; если нет - закроем через 10 секунд.
+    setTimeout(() => c.ws.close(), 10000).unref();
+    this.closeRoomIfEmpty(c.code).catch(() => {});
   }
 
   reclaimSeat(c) {
@@ -737,7 +754,8 @@ export class GameHub {
       c.leaving = true;
     }
     const result = await this.mutate(code, (doc, now) => {
-      if (doc.live[c.userId] !== c.id) {
+      // Ходить можно с любого подключения этого игрока (см. retireConnection).
+      if (!doc.table.playerById(c.userId)) {
         return { noWrite: true };
       }
       const t = doc.table;

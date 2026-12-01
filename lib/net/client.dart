@@ -43,6 +43,7 @@ class PokerClient {
   Timer? pingTimer;
   Timer? handoffTimer;
   Timer? lostTimer; // показать «связь потеряна» не сразу, а если не вернулась быстро
+  GameSocket? handoffPlannedFor; // для какого подключения уже запланирован переход
   String botUsername = '';
   final Random random = Random();
 
@@ -81,7 +82,7 @@ class PokerClient {
   }
 
   // Подключение заработало: сервер прислал состояние стола.
-  void markConnected() {
+  void markConnected(GameSocket s) {
     failures = 0;
     lostTimer?.cancel();
     lostTimer = null;
@@ -89,8 +90,12 @@ class PokerClient {
       connected = true;
       onConnectionChanged?.call(true);
     }
-    // Следующий переход на новое подключение - через 4 минуты с небольшим разбросом.
-    // Для проверок интервал можно задать в адресе: ?handoff=10 (секунд).
+    // Переход на новое подключение - через 4 минуты после начала работы этого подключения
+    // (с небольшим разбросом). Для проверок интервал можно задать в адресе: ?handoff=10 (секунд).
+    if (handoffPlannedFor == s) {
+      return;
+    }
+    handoffPlannedFor = s;
     int seconds = 225 + random.nextInt(30);
     int? testSeconds = int.tryParse(Uri.base.queryParameters['handoff'] ?? '');
     if (testSeconds != null && testSeconds > 0) {
@@ -159,7 +164,7 @@ class PokerClient {
         enter = {'type': 'join', 'code': code};
       }
       seated = true;
-      markConnected();
+      markConnected(s);
       onState?.call(msg);
     } else if (type == 'welcome') {
       botUsername = (msg['botUsername'] ?? '').toString();
