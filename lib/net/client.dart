@@ -90,8 +90,14 @@ class PokerClient {
       onConnectionChanged?.call(true);
     }
     // Следующий переход на новое подключение - через 4 минуты с небольшим разбросом.
+    // Для проверок интервал можно задать в адресе: ?handoff=10 (секунд).
+    int seconds = 225 + random.nextInt(30);
+    int? testSeconds = int.tryParse(Uri.base.queryParameters['handoff'] ?? '');
+    if (testSeconds != null && testSeconds > 0) {
+      seconds = testSeconds;
+    }
     handoffTimer?.cancel();
-    handoffTimer = Timer(Duration(seconds: 225 + random.nextInt(30)), startHandoff);
+    handoffTimer = Timer(Duration(seconds: seconds), startHandoff);
   }
 
   void startHandoff() {
