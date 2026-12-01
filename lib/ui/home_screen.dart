@@ -212,12 +212,26 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      a.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: d.text, fontSize: 19, fontWeight: FontWeight.w900),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            a.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: d.text, fontSize: 19, fontWeight: FontWeight.w900),
+                          ),
+                        ),
+                        if (a.pid > 0) ...[
+                          const SizedBox(width: 8),
+                          Text('ID ${a.pid}', style: TextStyle(color: d.textMuted, fontSize: 12, fontWeight: FontWeight.w600)),
+                        ],
+                      ],
                     ),
+                    if (a.titleText.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      TitleChip(text: a.titleText, fontSize: 11, special: isSpecialTitleText(a.titleText)),
+                    ],
                     const SizedBox(height: 3),
                     Row(
                       children: [
@@ -295,7 +309,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (currentAccount.value != null) ...[
                         buildAccountCard(d, currentAccount.value!),
                         const SizedBox(height: 10),
-                        Appear(delayMs: 80, child: BonusCard(account: currentAccount.value!, compact: true)),
+                        Appear(delayMs: 80, child: BonusCard(account: currentAccount.value!, compact: true, autoClaim: true)),
                         const SizedBox(height: 18),
                       ],
                       Text(

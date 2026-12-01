@@ -46,3 +46,8 @@ void telegramOnBackButton(void Function() handler) {}
 Future<String?> httpPostJson(String url, String body) async {
   return null;
 }
+
+// На компьютере в тестах выбора фото нет.
+Future<String?> pickImageDataUrl(int size) async {
+  return null;
+}

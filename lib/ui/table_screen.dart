@@ -468,6 +468,7 @@ class _TableScreenState extends State<TableScreen> {
         );
       }
       addTile(Icons.toll_outlined, 'Изменить блайнды', showBlindsDialog);
+      addTile(Icons.smart_toy_outlined, 'Добавить бота', addBot);
       addTile(Icons.person_remove_outlined, 'Убрать игрока', showKickDialog);
       addTile(Icons.qr_code_2, 'Код стола', showCode);
     }
@@ -558,6 +559,11 @@ class _TableScreenState extends State<TableScreen> {
     stackController.dispose();
   }
 
+  void addBot() {
+    telegramHaptic('light');
+    send({'type': 'addBot'});
+  }
+
   Future<void> showKickDialog() async {
     List<dynamic> players = state!['players'] as List<dynamic>;
     String? kickId = await showDialog<String>(
@@ -569,7 +575,7 @@ class _TableScreenState extends State<TableScreen> {
           if (p['id'] == state!['you']) {
             continue;
           }
-          String status = p['connected'] == true ? '' : ' (не в сети)';
+          String status = p['bot'] == true ? ' (бот)' : (p['connected'] == true ? '' : ' (не в сети)');
           options.add(SimpleDialogOption(
             onPressed: () {
               Navigator.of(dialogContext).pop(p['id'] as String);
@@ -839,12 +845,33 @@ class _TableScreenState extends State<TableScreen> {
                         ),
                       ],
                     ),
+                  if (p['bot'] == true)
+                    Row(
+                      children: [
+                        Icon(Icons.smart_toy_outlined, size: 14, color: d.textMuted),
+                        const SizedBox(width: 5),
+                        Text('Бот', style: TextStyle(color: d.textMuted, fontSize: 12)),
+                      ],
+                    )
+                  else if (((p['title'] ?? '') as String).isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    TitleChip(text: p['title'] as String, fontSize: 11, special: isSpecialTitleText(p['title'] as String)),
+                  ],
                 ],
               ),
             ),
             statusIcon,
             const SizedBox(width: 8),
             Text(statusText, style: TextStyle(color: d.textMuted, fontSize: 15)),
+            if (hostView() && p['bot'] == true)
+              IconButton(
+                onPressed: () {
+                  send({'type': 'kick', 'playerId': p['id']});
+                },
+                icon: Icon(Icons.close_rounded, color: d.textMuted, size: 20),
+                tooltip: 'Убрать бота',
+                visualDensity: VisualDensity.compact,
+              ),
           ],
         ),
       ),
@@ -929,9 +956,19 @@ class _TableScreenState extends State<TableScreen> {
       if (count < 2) {
         items.add(const SizedBox(height: 8));
         items.add(Text(
-          'Ждём хотя бы одного друга',
+          'Ждём хотя бы одного друга — или добавьте бота',
           textAlign: TextAlign.center,
           style: TextStyle(color: d.textMuted),
+        ));
+      }
+      if (count < maxSeats) {
+        items.add(const SizedBox(height: 12));
+        items.add(SecondaryButton(
+          label: 'Добавить бота',
+          icon: Icons.smart_toy_outlined,
+          height: 52,
+          fontSize: 18,
+          onPressed: addBot,
         ));
       }
     } else {
@@ -1508,6 +1545,7 @@ class _TableScreenState extends State<TableScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (level > 0) ...[RankBadge(level: level, size: 11), const SizedBox(width: 3)],
+              if (p['bot'] == true) ...[Icon(Icons.smart_toy_outlined, size: 12, color: d.textMuted), const SizedBox(width: 3)],
               Flexible(
                 child: Text(
                   p['name'] as String,
@@ -1518,6 +1556,18 @@ class _TableScreenState extends State<TableScreen> {
               ),
             ],
           ),
+          if (p['bot'] != true && ((p['title'] ?? '') as String).isNotEmpty)
+            Text(
+              p['title'] as String,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: isSpecialTitleText(p['title'] as String) ? const Color(0xFFFFC45C) : const Color(0xFF9BE7FF),
+                fontSize: 9.5,
+                fontWeight: FontWeight.w700,
+                height: 1.1,
+              ),
+            ),
           CountUp(
             value: p['stack'] as int,
             format: formatChips,

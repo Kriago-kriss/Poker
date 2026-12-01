@@ -56,6 +56,42 @@
         } catch (e) {}
       }
     })();
+    // Фото из галереи для аватарки: выбор файла, обрезка в квадрат и уменьшение до size×size.
+    // Возвращает data:image/jpeg;base64,... или null, если ничего не выбрали.
+    window.pokerPickImage = function (size) {
+      return new Promise(function (resolve) {
+        var input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/*';
+        input.style.display = 'none';
+        document.body.appendChild(input);
+        var done = false;
+        function finish(value) {
+          if (!done) { done = true; resolve(value); }
+          if (input.parentNode) { input.parentNode.removeChild(input); }
+        }
+        input.addEventListener('cancel', function () { finish(null); });
+        input.addEventListener('change', function () {
+          var file = input.files && input.files[0];
+          if (!file) { finish(null); return; }
+          var url = URL.createObjectURL(file);
+          var img = new Image();
+          img.onload = function () {
+            var w = img.naturalWidth, h = img.naturalHeight, s = Math.min(w, h);
+            var canvas = document.createElement('canvas');
+            canvas.width = size; canvas.height = size;
+            var ctx = canvas.getContext('2d');
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, (w - s) / 2, (h - s) / 2, s, s, 0, 0, size, size);
+            URL.revokeObjectURL(url);
+            finish(canvas.toDataURL('image/jpeg', 0.86));
+          };
+          img.onerror = function () { URL.revokeObjectURL(url); finish('error'); };
+          img.src = url;
+        });
+        input.click();
+      });
+    };
     // Игра нарисовала первый кадр - убираем заставку.
     window.addEventListener('flutter-first-frame', function () {
       var el = document.getElementById('loading');

@@ -5,7 +5,8 @@
 // - таймеры (время на ход, пауза перед раздачей) хранятся в самом столе как время срабатывания,
 //   их выполняет любая копия, у которой есть игроки этого стола.
 import { randomBytes, randomInt } from 'node:crypto';
-import { Accounts, levelInfo, publicAccount, tableAvatar } from './accounts.js';
+import { Accounts, AVATAR_COUNT, frameOf, levelInfo, publicAccount, tableAvatar, titleText } from './accounts.js';
+import { BOT_NAMES, botAct, botThinkMs, newBotStyle, playOutWithBots } from './bots.js';
 import { PokerTable } from './engine.js';
 import { callTelegram, checkInitData, fieldsWithoutCheck, userFromFields } from './telegram.js';
 
@@ -18,6 +19,8 @@ export const DEFAULT_PAUSES = {
   beforeFirstHand: 2000,
   runout: 1800,
   reveal: 20000, // столько ждём, пока игроки сами откроют карты
+  botThinkMin: 600, // бот «думает» над ходом от и до
+  botThinkMax: 1600,
 };
 
 export const EMOTE_COUNT = 8; // смайлики
@@ -52,7 +55,9 @@ export function scheduleTimers(doc, now, pauses) {
     const key = `${t.handNumber}:${t.turnCounter}:${p.connected}:${p.sittingOut}`;
     if (key !== doc.turnKey) {
       doc.turnKey = key;
-      doc.turnDeadline = seconds > 0 ? now + seconds * 1000 : 0;
+      // Бот «думает» пару секунд и ходит сам (ход бота делает таймер).
+      const think = botThinkMs(pauses.botThinkMin ?? DEFAULT_PAUSES.botThinkMin, pauses.botThinkMax ?? DEFAULT_PAUSES.botThinkMax);
+      doc.turnDeadline = p.bot ? now + think : seconds > 0 ? now + seconds * 1000 : 0;
     }
   } else {
     doc.turnKey = '';
@@ -71,8 +76,16 @@ export function scheduleTimers(doc, now, pauses) {
     if (!doc.revealAt) {
       doc.revealAt = now + pauses.reveal;
     }
+    // Боты открывают карты сами, чуть погодя.
+    const botsToReveal = t.players.some((p) => p.bot && t.isNotFolded(p) && !p.revealed);
+    if (botsToReveal && !doc.botRevealAt) {
+      doc.botRevealAt = now + Math.min(pauses.reveal / 2, 1200 + randomInt(600));
+    } else if (!botsToReveal) {
+      doc.botRevealAt = 0;
+    }
   } else {
     doc.revealAt = 0;
+    doc.botRevealAt = 0;
   }
 
   if (readyForNextHand(t)) {
@@ -90,7 +103,9 @@ export function scheduleTimers(doc, now, pauses) {
 
 function readyForNextHand(t) {
   const betweenHands = t.stage === 'waiting' || t.stage === 'handover';
-  return betweenHands && t.gameStarted && !t.paused && t.canStartHand();
+  // Боты сами с собой не играют: нужен хотя бы один человек.
+  const human = t.players.some((p) => !p.bot && t.eligibleForHand(p));
+  return betweenHands && t.gameStarted && !t.paused && human && t.canStartHand();
 }
 
 // Выполнить то, чему пришло время. Возвращает true, если что-то изменилось.
@@ -98,7 +113,21 @@ export function applyDue(doc, now) {
   const t = doc.table;
   if (doc.turnDeadline && now >= doc.turnDeadline) {
     doc.turnDeadline = 0;
-    t.timeoutTurn();
+    const p = t.turnSeat >= 0 ? t.playerAtSeat(t.turnSeat) : null;
+    if (p && p.bot && t.isBetting() && !t.runout) {
+      botAct(t);
+    } else {
+      t.timeoutTurn();
+    }
+    return true;
+  }
+  if (doc.botRevealAt && now >= doc.botRevealAt) {
+    doc.botRevealAt = 0;
+    for (const p of t.players) {
+      if (p.bot && t.stage === 'showdown' && t.isNotFolded(p) && !p.revealed) {
+        t.reveal(p.id);
+      }
+    }
     return true;
   }
   if (doc.runoutAt && now >= doc.runoutAt) {
@@ -113,6 +142,14 @@ export function applyDue(doc, now) {
   }
   if (doc.nextHandAt && now >= doc.nextHandAt) {
     doc.nextHandAt = 0;
+    // Проигравшийся бот докупает фишки.
+    for (const p of t.players) {
+      if (p.bot && p.stack === 0 && !p.leaving) {
+        p.stack = t.startStack;
+        p.rebuys += 1;
+        t.addLog(`${p.name} докупает ${t.startStack} фишек`);
+      }
+    }
     if (readyForNextHand(t)) {
       t.startHand();
     }
@@ -121,11 +158,43 @@ export function applyDue(doc, now) {
   return false;
 }
 
+// Аватарка, рамка, звание и приписка игрока - из его аккаунта.
+function dressConnection(c, acc) {
+  if (!acc) {
+    return;
+  }
+  c.avatar = tableAvatar(acc);
+  c.frame = frameOf(acc);
+  c.level = levelInfo(acc.xp).level;
+  c.title = titleText(acc);
+}
+
+// Хозяин стола сажает бота на свободное место.
+export function addBot(t) {
+  const used = new Set(t.players.map((p) => p.name));
+  const free = BOT_NAMES.filter((n) => !used.has(n));
+  if (free.length === 0) {
+    return 'Больше ботов не добавить';
+  }
+  const name = free[randomInt(free.length)];
+  const id = `bot_${randomBytes(4).toString('hex')}`;
+  const p = t.addPlayer(id, name, t.startStack);
+  if (p === null) {
+    return 'За столом нет свободных мест';
+  }
+  p.bot = newBotStyle();
+  p.avatar = `icon:${randomInt(AVATAR_COUNT)}`;
+  p.frame = 'none';
+  p.level = 0;
+  p.title = 'Бот';
+  return null;
+}
+
 // Хозяин ушёл - управление переходит следующему игроку.
 function passHost(doc) {
   const sorted = doc.table.players.slice().sort((a, b) => a.seat - b.seat);
   for (const p of sorted) {
-    if (!p.leaving && p.id !== doc.hostId) {
+    if (!p.leaving && !p.bot && p.id !== doc.hostId) {
       doc.hostId = p.id;
       doc.table.addLog(`${p.name} теперь хозяин стола`);
       return;
@@ -373,9 +442,7 @@ export class GameHub {
     c.userId = auth.userId;
     c.name = auth.name;
     const acc = await loadAccount(this.store, this.accounts, auth);
-    c.avatar = tableAvatar(acc);
-    c.frame = acc.frame;
-    c.level = levelInfo(acc.xp).level;
+    dressConnection(c, acc);
     // Фишки со столов, которые закрылись без нас, возвращаем на счёт (не задерживая вход).
     this.accounts.returnFromClosedTables(c.userId, roomHasPlayerFn(this.store, c.userId)).catch((e) => {
       console.log(`Возврат фишек: ${e.message}`);
@@ -472,7 +539,7 @@ export class GameHub {
     room.timer = null;
     const doc = room.doc;
     let due = 0;
-    for (const at of [doc.turnDeadline, doc.runoutAt, doc.nextHandAt, doc.revealAt]) {
+    for (const at of [doc.turnDeadline, doc.runoutAt, doc.nextHandAt, doc.revealAt, doc.botRevealAt]) {
       if (at && (due === 0 || at < due)) {
         due = at;
       }
@@ -636,15 +703,24 @@ export class GameHub {
     const t = after.table;
     const jobs = [];
     if (t.stage === 'handover' && (before.stage !== 'handover' || before.handNumber !== t.handNumber)) {
+      const withBots = t.players.some((p) => p.bot && p.inHand);
       for (const p of t.players) {
         // handStack > 0 у каждого, кто сел в раздачу (0 - стол из старой версии сервера).
-        if (!p.inHand || !(p.handStack > 0)) {
+        if (!p.inHand || !(p.handStack > 0) || p.bot) {
           continue;
         }
-        const delta = p.stack - p.handStack;
-        const win = p.wonLastHand > 0;
+        const info = {
+          delta: p.stack - p.handStack,
+          win: p.wonLastHand > 0,
+          category: p.handCategory,
+          royal: p.handName === 'Роял-флеш',
+          allIn: p.allIn,
+          foldWin: p.wonLastHand > 0 && !t.showdown,
+          potWon: p.wonLastHand,
+          withBots,
+        };
         jobs.push(async () => {
-          const r = await this.accounts.handResult(p.id, code, delta, win);
+          const r = await this.accounts.handResult(p.id, code, info);
           if (r.levelAfter && r.levelAfter !== r.levelBefore) {
             await this.setPlayerLevel(code, p.id, r.levelAfter);
           }
@@ -653,7 +729,7 @@ export class GameHub {
     }
     const stillHere = new Set(t.players.map((p) => p.id));
     for (const p of before.players) {
-      if (!stillHere.has(p.id)) {
+      if (!stillHere.has(p.id) && !p.bot) {
         const stack = p.stack;
         jobs.push(() => this.accounts.cashOut(p.id, code, stack));
       }
@@ -769,6 +845,7 @@ export class GameHub {
       const table = new PokerTable({ smallBlind, bigBlind, startStack, turnSeconds });
       // У игроков постоянные id, поэтому места по имени не занимаем.
       table.nameTakeover = false;
+      dressConnection(c, buy.account);
       const p = table.addPlayer(c.userId, c.name, buy.amount);
       this.dressPlayer(p, c);
       const now = Date.now();
@@ -847,6 +924,7 @@ export class GameHub {
           break;
         }
         bought = buy.amount;
+        dressConnection(c, buy.account);
         continue;
       }
       break;
@@ -911,6 +989,7 @@ export class GameHub {
     p.avatar = c.avatar;
     p.frame = c.frame;
     p.level = c.level;
+    p.title = c.title || '';
   }
 
   // Докупить фишки: снимаем со счёта, если не вышло сесть с ними - возвращаем.
@@ -986,6 +1065,9 @@ export class GameHub {
         if (isHost) {
           passHost(doc);
         }
+        if (!t.players.some((p) => !p.bot && !p.leaving)) {
+          playOutWithBots(t); // остались одни боты - доигрываем раздачу сразу
+        }
         return { left: true };
       } else if (type === 'start' && isHost) {
         if (!t.canStartHand()) {
@@ -1007,12 +1089,17 @@ export class GameHub {
         );
       } else if (type === 'kick' && isHost) {
         const kickId = String(msg.playerId || '');
-        if (kickId === playerId || !t.playerById(kickId)) {
+        const kicked = t.playerById(kickId);
+        if (kickId === playerId || !kicked) {
           return { noWrite: true };
         }
         t.removePlayer(kickId);
         delete doc.live[kickId];
-        doc.kicked[kickId] = now;
+        if (!kicked.bot) {
+          doc.kicked[kickId] = now;
+        }
+      } else if (type === 'addBot' && isHost) {
+        error = addBot(t);
       } else {
         return { noWrite: true };
       }
@@ -1036,6 +1123,16 @@ export class GameHub {
         c.code = '';
         c.joined = false;
         this.send(c, { type: 'left' });
+        // Раздача уже закончилась (например, её доиграли боты) - убираем ушедших,
+        // их фишки возвращаются на счёт.
+        await this.mutate(code, (doc) => {
+          const t = doc.table;
+          if (t.handInProgress() || !t.players.some((p) => p.leaving)) {
+            return { noWrite: true };
+          }
+          t.players = t.players.filter((p) => !p.leaving);
+          return {};
+        }).catch(() => {});
         await this.closeRoomIfEmpty(code);
       }
     }

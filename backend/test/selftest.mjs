@@ -6,6 +6,7 @@
 // Запуск:  node backend/test/selftest.mjs            - две копии в одном процессе, база в памяти
 //          node backend/test/selftest.mjs --redis    - две копии-процесса и настоящий redis-server
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,7 @@ const TOKEN = '123456:SELFTEST';
 const useRedis = process.argv.includes('--redis');
 const HANDS = Number.parseInt(process.env.HANDS || '300', 10);
 const START = 1000000; // фишек на счёту у каждого бота
+const ADMIN_CODE = 'selftest-admin-code-0000'; // в проверке свой код администратора
 
 let failures = 0;
 function check(ok, what) {
@@ -58,7 +60,7 @@ async function startInProcess() {
       store,
       botToken: TOKEN,
       allowGuests: true,
-      pauses: { afterShowdown: 20, afterFold: 10, beforeFirstHand: 30, runout: 10, reveal: 400 },
+      pauses: { afterShowdown: 20, afterFold: 10, beforeFirstHand: 30, runout: 10, reveal: 400, botThinkMin: 20, botThinkMax: 80 },
       maxConnectionMs: 4000,
       heartbeatMs: 500,
       staleMs: 2500,
@@ -101,6 +103,7 @@ async function startWithRedis() {
       TEST_FAST: '1',
       TEST_START_BALANCE: String(START),
       MAX_CONNECTION_MS: '4000',
+      ADMIN_CODE_SHA256: createHash('sha256').update(ADMIN_CODE).digest('hex'),
     }, `server${i}`);
     urls.push(`ws://127.0.0.1:${base + i}/api/ws`);
   }
@@ -144,8 +147,8 @@ async function allAccounts() {
   return list;
 }
 
-async function postAccount(server, body) {
-  const url = urls[server].replace('ws://', 'http://').replace('/api/ws', '/api/account');
+async function postAccount(server, body, api = 'account') {
+  const url = urls[server].replace('ws://', 'http://').replace('/api/ws', `/api/${api}`);
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   return r.json();
 }
@@ -558,11 +561,80 @@ async function main() {
     check(got.ok && got.account.level.level >= 1 && got.account.stats.hands > 0, `аккаунт по HTTP: ${JSON.stringify(got).slice(0, 200)}`);
     const bonus = await postAccount(server, { auth, action: 'bonus' });
     check(!bonus.ok && bonus.error === 'Бонус ещё не готов', `бонус не раньше чем через 4 часа: ${bonus.error}`);
-    const profile = await postAccount(server, { auth, action: 'profile', avatar: 'icon:3', frame: 'gold' });
-    check(profile.ok && profile.account.avatar === 'icon:3' && profile.account.frame === 'gold', 'смена аватарки и рамки');
+    const profile = await postAccount(server, { auth, action: 'profile', avatar: 'icon:3', frame: 'rank0' });
+    check(profile.ok && profile.account.avatar === 'icon:3' && profile.account.frame === 'rank0', 'смена аватарки и рамки');
     const locked = await postAccount(server, { auth, action: 'profile', frame: 'rank5' });
     check(!locked.ok, 'рамка высокого ранга закрыта');
+    const gold = await postAccount(server, { auth, action: 'profile', frame: 'gold' });
+    check(!gold.ok, 'особая рамка закрыта без промокода');
+    check(got.account.pid > 100000, `у игрока есть ID: ${got.account.pid}`);
+
+    // --- Админка: без прав нельзя, с кодом администратора - можно.
+    const admin = { guestId: 'guest1', guestName: 'Гость 1' };
+    const denied = await postAccount(server, { auth: admin, action: 'promos' }, 'admin');
+    check(!denied.ok, 'админка закрыта без прав');
+    const wrong = await postAccount(server, { auth: admin, action: 'promo', code: 'wrong-code' });
+    check(!wrong.ok && !wrong.account.isAdmin, 'неверный код не даёт прав');
+    const made = await postAccount(server, { auth: admin, action: 'promo', code: ADMIN_CODE });
+    check(made.ok && made.account.isAdmin, 'код администратора');
+    const saved = await postAccount(server,
+      { auth: admin, action: 'promoSave', code: 'test1', uses: 1, chips: 777, frames: ['halloween'], titles: ['dem'] }, 'admin');
+    check(saved.ok, `промокод создан: ${saved.error}`);
+    const before = (await postAccount(server, { auth, action: 'get' })).account.balance;
+    const used = await postAccount(server, { auth, action: 'promo', code: 'TEST1' });
+    check(used.ok && used.account.balance === before + 777 && used.account.frames.includes('halloween') &&
+      used.account.titles.includes('dem'), `промокод сработал: ${JSON.stringify(used).slice(0, 200)}`);
+    const gone = await postAccount(server, { auth: admin, action: 'promos' }, 'admin');
+    check(gone.ok && gone.promos.length === 0, 'промокод на одно использование удалился');
+    const dressed = await postAccount(server, { auth, action: 'profile', frame: 'halloween', title: 'dem' });
+    check(dressed.ok && dressed.account.titleText === 'Тот самый дем', 'выданные рамка и приписка');
+    const pid = got.account.pid;
+    const gave = await postAccount(server, { auth: admin, action: 'chips', pid, amount: 5000 }, 'admin');
+    check(gave.ok && gave.user.balance === before + 777 + 5000, 'админ выдал фишки');
+    const lv = await postAccount(server, { auth: admin, action: 'level', pid, level: 50 }, 'admin');
+    check(lv.ok && lv.user.level.level === 50, 'админ поставил уровень');
   }
+
+  // --- Стол с ботами: хозяин добавляет двух ботов и играет с ними.
+  const solo = new Bot(30, guestHello(30));
+  // Одна копия сервера уже «убита» - переподключаемся всегда к живой.
+  solo.connect = () => Bot.prototype.connect.call(solo, 1 - deadServer);
+  solo.connect();
+  await waitFor(() => solo.ws.readyState === WebSocket.OPEN, 'подключение хозяина стола с ботами');
+  await sleep(300);
+  solo.send({ type: 'create', tableName: 'С ботами', smallBlind: 10, bigBlind: 20, startStack: 1000, turnSeconds: 5 });
+  if (!(await waitFor(() => solo.state !== null, 'стол для ботов создан'))) {
+    throw new Error('стол для ботов не создан');
+  }
+  solo.send({ type: 'addBot' });
+  solo.send({ type: 'addBot' });
+  await waitFor(() => solo.state.players.length === 3, 'два бота сели за стол');
+  check(solo.state.players.filter((p) => p.bot).length === 2, 'боты отмечены');
+  solo.onState = (bot, st) => {
+    const mine = st.players.find((p) => p.id === st.you);
+    if (st.stage === 'showdown' && mine && mine.mustReveal) {
+      bot.send({ type: 'reveal' });
+    }
+    if (mine && mine.stack === 0 && st.stage === 'handover') {
+      bot.send({ type: 'rebuy' });
+    }
+    if (st.actions) {
+      bot.send({ type: 'action', action: st.actions.canCheck ? 'check' : 'call' });
+    }
+  };
+  solo.send({ type: 'start' });
+  await waitFor(() => solo.state.handNumber >= 6, 'с ботами сыграно 6 раздач', 60000);
+  const botMoves = solo.state.log.filter((line) => /^Бот .+: (фолд|чек|колл|рейз|ставка|олл-ин)/.test(line)).length;
+  check(botMoves > 0, `боты ходят сами: ${botMoves}`);
+  solo.send({ type: 'leave' });
+  await waitFor(() => solo.left, 'хозяин стола с ботами вышел');
+  await sleep(800);
+  const accs2 = await allAccounts();
+  check(!accs2.some((acc) => acc.id.startsWith('bot_')), 'у ботов нет аккаунтов');
+  const soloAcc = accs2.find((acc) => acc.id === 'g_guest30');
+  check(soloAcc && soloAcc.hands >= 5 && soloAcc.xp === 0 && Object.keys(soloAcc.tables).length === 0,
+    `с ботами: раздачи считаются, звание не растёт: ${soloAcc && soloAcc.hands}, xp ${soloAcc && soloAcc.xp}`);
+  solo.stop();
 
   for (const b of bots.concat([lost, fake, again])) {
     b.stop();

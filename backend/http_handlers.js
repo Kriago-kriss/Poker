@@ -1,6 +1,7 @@
 // Обработчики обычных запросов (не WebSocket). Используются и на Vercel (папка api/),
 // и в local_server.js на компьютере.
-import { Accounts, publicAccount } from './accounts.js';
+import { Accounts, photoKey, publicAccount } from './accounts.js';
+import { adminAction } from './admin.js';
 import { authenticate, loadAccount, roomHasPlayerFn } from './hub.js';
 import { storeFromEnv } from './store.js';
 import {
@@ -34,7 +35,7 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
 }
 
-// Аватарка игрока из Telegram: /api/avatar?u=tg123
+// Аватарка игрока: /api/avatar?u=tg123 - фото из Telegram, /api/avatar?u=tg123&p=ver - своё фото.
 export async function avatarHandler(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const userId = (url.searchParams.get('u') || '').replace(/[^a-zA-Z0-9_]/g, '').substring(0, 40);
@@ -45,6 +46,20 @@ export async function avatarHandler(req, res) {
   };
   if (userId === '') {
     notFound();
+    return;
+  }
+  if (url.searchParams.get('p')) {
+    // Своё фото: у каждой версии свой адрес, поэтому его можно кешировать надолго.
+    const stored = await storeFromEnv().get(photoKey(userId));
+    const sep = stored ? stored.indexOf(':') : -1;
+    if (sep < 0) {
+      notFound();
+      return;
+    }
+    res.statusCode = 200;
+    res.setHeader('Content-Type', `image/${stored.substring(0, sep)}`);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.end(Buffer.from(stored.substring(sep + 1), 'base64'));
     return;
   }
   const photoUrl = await storeFromEnv().get(`poker:avatar:${userId}`);
@@ -147,40 +162,51 @@ export async function healthHandler(req, res) {
   });
 }
 
-// Аккаунт игрока: POST /api/account { auth: { initData } | { guestId, guestName }, action, ... }
-//   action: 'get' - профиль; 'bonus' - забрать бонус; 'profile' - сменить аватарку/рамку.
-export async function accountHandler(req, res) {
+async function readAuthed(req, res) {
   if (req.method !== 'POST') {
     sendJson(res, 405, { ok: false, error: 'Нужен POST' });
-    return;
+    return null;
   }
   let body;
   try {
     body = await readBody(req);
   } catch (e) {
     sendJson(res, 400, { ok: false, error: 'Неверный запрос' });
-    return;
+    return null;
   }
   const auth = authenticate(body.auth || {}, botTokenFromEnv(), process.env.ALLOW_GUESTS !== '0');
   if (auth.error) {
     sendJson(res, 200, { ok: false, error: auth.error });
-    return;
+    return null;
   }
   const store = storeFromEnv();
   const accounts = new Accounts(store);
   await loadAccount(store, accounts, auth);
+  return { body, auth, store, accounts };
+}
+
+// Аккаунт игрока: POST /api/account { auth: { initData } | { guestId, guestName }, action, ... }
+//   action: 'get' - профиль; 'bonus' - забрать бонус; 'profile' - сменить аватарку/рамку/приписку;
+//   'photo' - своё фото; 'promo' - ввести промокод.
+export async function accountHandler(req, res) {
+  const ctx = await readAuthed(req, res);
+  if (!ctx) {
+    return;
+  }
+  const { body, auth, store, accounts } = ctx;
   const action = String(body.action || 'get');
+  const str = (v) => (typeof v === 'string' ? v : undefined);
   let result = {};
   if (action === 'get') {
     await accounts.returnFromClosedTables(auth.userId, roomHasPlayerFn(store, auth.userId));
   } else if (action === 'bonus') {
     result = await accounts.claimBonus(auth.userId);
   } else if (action === 'profile') {
-    result = await accounts.setProfile(
-      auth.userId,
-      typeof body.avatar === 'string' ? body.avatar : undefined,
-      typeof body.frame === 'string' ? body.frame : undefined,
-    );
+    result = await accounts.setProfile(auth.userId, { avatar: str(body.avatar), frame: str(body.frame), title: str(body.title) });
+  } else if (action === 'photo') {
+    result = await accounts.setPhoto(auth.userId, body.photo);
+  } else if (action === 'promo') {
+    result = await accounts.redeemPromo(auth.userId, body.code);
   } else {
     sendJson(res, 200, { ok: false, error: 'Неизвестное действие' });
     return;
@@ -190,6 +216,23 @@ export async function accountHandler(req, res) {
     ok: !result.error,
     error: result.error || null,
     claimed: result.claimed || 0,
+    message: result.message || null,
     account: publicAccount(acc),
   });
+}
+
+// Админка: POST /api/admin { auth, action, ... } - только для администратора.
+export async function adminHandler(req, res) {
+  const ctx = await readAuthed(req, res);
+  if (!ctx) {
+    return;
+  }
+  const { body, auth, accounts } = ctx;
+  const me = await accounts.get(auth.userId);
+  if (!me || !me.isAdmin) {
+    sendJson(res, 200, { ok: false, error: 'Нет прав администратора' });
+    return;
+  }
+  const result = await adminAction(accounts, String(body.action || ''), body);
+  sendJson(res, 200, { ok: !result.error, error: result.error || null, ...result });
 }

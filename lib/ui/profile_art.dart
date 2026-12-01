@@ -417,19 +417,91 @@ class FrameInfo {
   final String id;
   final String title;
   final int minLevel;
+  final bool grant; // особая рамка: только по промокоду или от администратора
 
-  const FrameInfo(this.id, this.title, this.minLevel);
+  const FrameInfo(this.id, this.title, this.minLevel, {this.grant = false});
 }
+
+// Особые рамки (их выдаёт администратор).
+const List<FrameInfo> grantFrames = [
+  FrameInfo('newyear', 'Новый год', 1, grant: true),
+  FrameInfo('halloween', 'Хэллоуин', 1, grant: true),
+  FrameInfo('valentine', 'Валентинка', 1, grant: true),
+  FrameInfo('cosmos', 'Космос', 1, grant: true),
+  FrameInfo('spring', 'Весна', 1, grant: true),
+  FrameInfo('gold', 'Золото', 1, grant: true),
+  FrameInfo('silver', 'Серебро', 1, grant: true),
+  FrameInfo('neon', 'Неон', 1, grant: true),
+  FrameInfo('ocean', 'Океан', 1, grant: true),
+  FrameInfo('rose', 'Роза', 1, grant: true),
+];
 
 final List<FrameInfo> allFrames = [
   const FrameInfo('none', 'Без рамки', 1),
-  const FrameInfo('gold', 'Золото', 1),
-  const FrameInfo('silver', 'Серебро', 1),
-  const FrameInfo('neon', 'Неон', 1),
-  const FrameInfo('ocean', 'Океан', 1),
-  const FrameInfo('rose', 'Роза', 1),
   for (int r = 0; r < rankStyles.length; r++) FrameInfo('rank$r', '${rankStyles[r].name} ранг', r * levelsPerRank + 1),
+  ...grantFrames,
 ];
+
+String frameTitle(String id) {
+  for (FrameInfo f in allFrames) {
+    if (f.id == id) {
+      return f.title;
+    }
+  }
+  return id;
+}
+
+// Особые приписки (только от администратора).
+const Map<String, String> specialTitles = {
+  'vash': 'Ващ-Ващ',
+  'dron': 'Дрон',
+  'vocal': 'Куратор Вокала',
+  'stasyan': 'Это Стасян',
+  'alko': 'Алкоголик',
+  'random': 'Рандомный тип',
+  'dem': 'Тот самый дем',
+  'temtem': 'Тём-Тём',
+  'normal': 'Нооормааальнооо',
+  'buhnem': 'Чё бухнем',
+};
+
+// Приписка под именем: маленькая надпись в рамке.
+class TitleChip extends StatelessWidget {
+  final String text;
+  final double fontSize;
+  final bool special;
+
+  const TitleChip({super.key, required this.text, this.fontSize = 12, this.special = false});
+
+  @override
+  Widget build(BuildContext context) {
+    if (text.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    List<Color> colors = special
+        ? const [Color(0xFFFFD86B), Color(0xFFFF8A3D)]
+        : const [Color(0xFF9BE7FF), Color(0xFF7C8CFF)];
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: fontSize * 0.6, vertical: fontSize * 0.12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(fontSize),
+        gradient: LinearGradient(colors: [colors[0].withAlpha(50), colors[1].withAlpha(50)]),
+        border: Border.all(color: colors[0].withAlpha(170), width: 1),
+      ),
+      child: ShaderMask(
+        shaderCallback: (Rect bounds) => LinearGradient(colors: colors).createShader(bounds),
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: FontWeight.w800, height: 1.2),
+        ),
+      ),
+    );
+  }
+}
+
+bool isSpecialTitleText(String text) => specialTitles.containsValue(text);
 
 class FramePainter extends CustomPainter {
   final String frame;
@@ -471,6 +543,21 @@ class FramePainter extends CustomPainter {
         p.shader = SweepGradient(colors: sweep(const [Color(0xFF7FF0FF), Color(0xFF1E63D6), Color(0xFF39C6D9), Color(0xFF173E9E)])).createShader(box);
       case 'rose':
         p.shader = SweepGradient(colors: sweep(const [Color(0xFFFFB8D2), Color(0xFFD62E6A), Color(0xFFFFD6E4), Color(0xFF9E1D4A)])).createShader(box);
+      case 'newyear':
+        _paintNewYear(canvas, c, r, box);
+        return;
+      case 'halloween':
+        _paintHalloween(canvas, c, r, box);
+        return;
+      case 'valentine':
+        _paintValentine(canvas, c, r, box);
+        return;
+      case 'cosmos':
+        _paintCosmos(canvas, c, r, box);
+        return;
+      case 'spring':
+        _paintSpring(canvas, c, r, box);
+        return;
       default:
         int rank = int.tryParse(frame.replaceFirst('rank', '')) ?? 0;
         RankStyle s = rankStyles[rank.clamp(0, rankStyles.length - 1)];
@@ -500,6 +587,204 @@ class FramePainter extends CustomPainter {
         return;
     }
     canvas.drawCircle(c, r, p);
+  }
+
+  Paint _ring(Rect box, List<Color> colors, {double k = 1}) {
+    return Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width * k
+      ..shader = SweepGradient(colors: [...colors, colors.first]).createShader(box);
+  }
+
+  Offset _at(Offset c, double r, double angle) => c + Offset(cos(angle) * r, sin(angle) * r);
+
+  // Новый год: ёлочное кольцо, снежинки и шарики.
+  void _paintNewYear(Canvas canvas, Offset c, double r, Rect box) {
+    canvas.drawCircle(c, r, _ring(box, const [Color(0xFF1F7A3A), Color(0xFF0F5A2A), Color(0xFF2E9B4F), Color(0xFF0F5A2A)], k: 1.15));
+    // Гирлянда - тонкая золотая волна поверх.
+    Path garland = Path();
+    for (int i = 0; i <= 72; i++) {
+      double a = i / 72 * 2 * pi;
+      double rr = r + sin(a * 8) * width * 0.25;
+      Offset pt = _at(c, rr, a);
+      if (i == 0) {
+        garland.moveTo(pt.dx, pt.dy);
+      } else {
+        garland.lineTo(pt.dx, pt.dy);
+      }
+    }
+    canvas.drawPath(
+      garland,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = max(0.8, width * 0.16)
+        ..color = const Color(0xFFFFD86B),
+    );
+    const List<Color> balls = [Color(0xFFE53935), Color(0xFFFFD54F), Color(0xFF42A5F5), Color(0xFFE53935)];
+    for (int i = 0; i < 8; i++) {
+      double a = -pi / 2 + i * pi / 4;
+      Offset g = _at(c, r, a);
+      if (i.isEven) {
+        // Снежинка.
+        Paint snow = Paint()
+          ..color = const Color(0xFFFFFFFF)
+          ..strokeWidth = max(0.7, width * 0.14)
+          ..strokeCap = StrokeCap.round;
+        double k = width * 0.62;
+        for (int j = 0; j < 3; j++) {
+          double b = j * pi / 3;
+          canvas.drawLine(g + Offset(cos(b) * k, sin(b) * k), g - Offset(cos(b) * k, sin(b) * k), snow);
+        }
+      } else {
+        Color col = balls[(i ~/ 2) % balls.length];
+        canvas.drawCircle(
+          g,
+          width * 0.48,
+          Paint()..shader = RadialGradient(center: const Alignment(-0.4, -0.4), colors: [Colors.white, col]).createShader(Rect.fromCircle(center: g, radius: width * 0.48)),
+        );
+      }
+    }
+  }
+
+  // Хэллоуин: оранжево-фиолетовое кольцо и тыквы.
+  void _paintHalloween(Canvas canvas, Offset c, double r, Rect box) {
+    Paint glow = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width * 1.5
+      ..color = const Color(0x55FF7A1A)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, width * 0.7);
+    canvas.drawCircle(c, r, glow);
+    canvas.drawCircle(c, r, _ring(box, const [Color(0xFFFF8A1F), Color(0xFF3A1252), Color(0xFFFFB347), Color(0xFF1C0A2B)], k: 1.1));
+    for (int i = 0; i < 3; i++) {
+      double a = -pi / 2 + i * 2 * pi / 3 + pi / 3;
+      Offset g = _at(c, r, a);
+      double k = width * 0.62;
+      Rect body = Rect.fromCenter(center: g, width: k * 2.2, height: k * 1.7);
+      canvas.drawOval(body, Paint()..color = const Color(0xFFFF7A1A));
+      Paint rib = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = max(0.5, width * 0.08)
+        ..color = const Color(0xFFB34700);
+      canvas.drawOval(Rect.fromCenter(center: g, width: k * 1.0, height: k * 1.7), rib);
+      canvas.drawLine(g + Offset(0, -k * 0.85), g + Offset(k * 0.2, -k * 1.25), Paint()
+        ..strokeWidth = max(0.8, width * 0.16)
+        ..strokeCap = StrokeCap.round
+        ..color = const Color(0xFF3E8E2F));
+      // Глаза-треугольники.
+      Paint eye = Paint()..color = const Color(0xFF2A0F00);
+      for (int sgn in [-1, 1]) {
+        Offset e = g + Offset(sgn * k * 0.42, -k * 0.12);
+        canvas.drawPath(
+          Path()
+            ..moveTo(e.dx, e.dy - k * 0.22)
+            ..lineTo(e.dx + k * 0.2, e.dy + k * 0.12)
+            ..lineTo(e.dx - k * 0.2, e.dy + k * 0.12)
+            ..close(),
+          eye,
+        );
+      }
+    }
+    // Летучая мышь сверху.
+    Offset bat = _at(c, r, -pi / 2);
+    double b = width * 0.8;
+    Path wings = Path()
+      ..moveTo(bat.dx, bat.dy + b * 0.25)
+      ..quadraticBezierTo(bat.dx - b * 0.5, bat.dy - b * 0.5, bat.dx - b * 1.4, bat.dy - b * 0.2)
+      ..quadraticBezierTo(bat.dx - b * 1.0, bat.dy + b * 0.05, bat.dx - b * 0.9, bat.dy + b * 0.45)
+      ..quadraticBezierTo(bat.dx - b * 0.5, bat.dy + b * 0.2, bat.dx, bat.dy + b * 0.6)
+      ..quadraticBezierTo(bat.dx + b * 0.5, bat.dy + b * 0.2, bat.dx + b * 0.9, bat.dy + b * 0.45)
+      ..quadraticBezierTo(bat.dx + b * 1.0, bat.dy + b * 0.05, bat.dx + b * 1.4, bat.dy - b * 0.2)
+      ..quadraticBezierTo(bat.dx + b * 0.5, bat.dy - b * 0.5, bat.dx, bat.dy + b * 0.25)
+      ..close();
+    canvas.drawPath(wings, Paint()..color = const Color(0xFF12061C));
+  }
+
+  void _heart(Canvas canvas, Offset e, double k, Color color) {
+    Path p = Path()
+      ..moveTo(e.dx, e.dy + k)
+      ..cubicTo(e.dx - k * 1.6, e.dy - k * 0.2, e.dx - k * 0.6, e.dy - k * 1.3, e.dx, e.dy - k * 0.4)
+      ..cubicTo(e.dx + k * 0.6, e.dy - k * 1.3, e.dx + k * 1.6, e.dy - k * 0.2, e.dx, e.dy + k);
+    canvas.drawPath(p, Paint()..color = color);
+  }
+
+  // Валентинка: розово-красное кольцо с сердечками.
+  void _paintValentine(Canvas canvas, Offset c, double r, Rect box) {
+    canvas.drawCircle(c, r, _ring(box, const [Color(0xFFFF4D7A), Color(0xFFFFB3C7), Color(0xFFD6004C), Color(0xFFFF8FB0)]));
+    for (int i = 0; i < 6; i++) {
+      double a = -pi / 2 + i * pi / 3;
+      Offset g = _at(c, r, a);
+      _heart(canvas, g, width * (i == 0 ? 0.85 : 0.6), i.isEven ? const Color(0xFFE8003D) : const Color(0xFFFFFFFF));
+    }
+  }
+
+  // Космос: тёмно-синее сияющее кольцо, звёзды и планета.
+  void _paintCosmos(Canvas canvas, Offset c, double r, Rect box) {
+    Paint glow = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width * 1.7
+      ..color = const Color(0x667C4DFF)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, width * 0.9);
+    canvas.drawCircle(c, r, glow);
+    canvas.drawCircle(c, r, _ring(box, const [Color(0xFF1A1446), Color(0xFF5B2EFF), Color(0xFF0B0A24), Color(0xFF00B8D9)], k: 1.1));
+    Paint star = Paint()..color = const Color(0xFFFFFFFF);
+    for (int i = 0; i < 7; i++) {
+      double a = i * 2 * pi / 7 + 0.3;
+      Offset g = _at(c, r + (i.isEven ? width * 0.1 : -width * 0.15), a);
+      double k = width * (i % 3 == 0 ? 0.45 : 0.28);
+      canvas.drawPath(
+        Path()
+          ..moveTo(g.dx, g.dy - k)
+          ..quadraticBezierTo(g.dx, g.dy, g.dx + k, g.dy)
+          ..quadraticBezierTo(g.dx, g.dy, g.dx, g.dy + k)
+          ..quadraticBezierTo(g.dx, g.dy, g.dx - k, g.dy)
+          ..quadraticBezierTo(g.dx, g.dy, g.dx, g.dy - k)
+          ..close(),
+        star,
+      );
+    }
+    // Планета с кольцом.
+    Offset pl = _at(c, r, -pi / 4);
+    double k = width * 0.75;
+    canvas.drawCircle(pl, k, Paint()..shader = const RadialGradient(center: Alignment(-0.4, -0.4), colors: [Color(0xFFFFD59E), Color(0xFFE0663A)]).createShader(Rect.fromCircle(center: pl, radius: k)));
+    canvas.save();
+    canvas.translate(pl.dx, pl.dy);
+    canvas.rotate(-0.4);
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset.zero, width: k * 3.2, height: k * 0.9),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = max(0.7, width * 0.14)
+        ..color = const Color(0xFFFFE7B8),
+    );
+    canvas.restore();
+  }
+
+  // Весна: зелёная ветка с цветами.
+  void _paintSpring(Canvas canvas, Offset c, double r, Rect box) {
+    canvas.drawCircle(c, r, _ring(box, const [Color(0xFF7BD66A), Color(0xFF2F8F3A), Color(0xFFB8F28C), Color(0xFF3FA34D)], k: 0.9));
+    // Листики.
+    Paint leaf = Paint()..color = const Color(0xFF4CAF50);
+    for (int i = 0; i < 10; i++) {
+      double a = i * 2 * pi / 10 + pi / 10;
+      Offset g = _at(c, r, a);
+      canvas.save();
+      canvas.translate(g.dx, g.dy);
+      canvas.rotate(a + (i.isEven ? 0.6 : -0.6));
+      canvas.drawOval(Rect.fromCenter(center: Offset(width * 0.35, 0), width: width * 0.9, height: width * 0.42), leaf);
+      canvas.restore();
+    }
+    const List<Color> petals = [Color(0xFFFFC1DA), Color(0xFFFFFFFF), Color(0xFFFFE27A), Color(0xFFFFC1DA), Color(0xFFD7B8FF)];
+    for (int i = 0; i < 5; i++) {
+      double a = -pi / 2 + i * 2 * pi / 5;
+      Offset g = _at(c, r, a);
+      double k = width * 0.36;
+      Paint petal = Paint()..color = petals[i];
+      for (int j = 0; j < 5; j++) {
+        double b = j * 2 * pi / 5 + a;
+        canvas.drawCircle(g + Offset(cos(b) * k, sin(b) * k), k * 0.72, petal);
+      }
+      canvas.drawCircle(g, k * 0.55, Paint()..color = const Color(0xFFFFB300));
+    }
   }
 
   @override

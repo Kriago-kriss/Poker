@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:poker_engine/table.dart';
 import 'package:poker_friends/net/account.dart';
 import 'package:poker_friends/storage.dart';
+import 'package:poker_friends/ui/admin_screen.dart';
 import 'package:poker_friends/ui/create_table_screen.dart';
 import 'package:poker_friends/ui/join_screen.dart';
 import 'package:poker_friends/ui/design.dart';
@@ -61,17 +62,22 @@ TableScreen preview(Map<String, dynamic> state) {
   state['code'] = 'K7M4';
   // Звания, рамки и аватарки игроков - как пришли бы с сервера.
   Map<String, List<Object>> looks = {
-    'me': [23, 'rank1', 'icon:3'],
-    'a': [61, 'gold', 'icon:8'],
-    'i': [5, 'neon', 'icon:15'],
-    'm': [140, 'rank7', ''],
+    'me': [23, 'rank1', 'icon:3', ''],
+    'a': [61, 'halloween', 'icon:8', 'Тот самый дем'],
+    'i': [5, 'newyear', 'icon:15', 'Счастливчик'],
+    'm': [0, 'none', 'icon:20', 'Бот'],
   };
   for (dynamic item in state['players'] as List<dynamic>) {
     Map<String, dynamic> p = item as Map<String, dynamic>;
-    List<Object> look = looks[p['id']] ?? [1, 'none', ''];
+    List<Object> look = looks[p['id']] ?? [1, 'none', '', ''];
     p['level'] = look[0];
     p['frame'] = look[1];
     p['avatar'] = look[2];
+    p['title'] = look[3];
+    if (p['id'] == 'm') {
+      p['name'] = 'Бот Гоша';
+      p['bot'] = true;
+    }
   }
   return TableScreen(enter: const {'type': 'join', 'code': 'K7M4'}, previewState: state);
 }
@@ -133,6 +139,19 @@ void main() {
       'avatarChoice': 'icon:3',
       'hasPhoto': false,
       'frame': 'rank1',
+      'pid': 100007,
+      'isAdmin': true,
+      'frames': ['newyear', 'cosmos'],
+      'title': 'vocal',
+      'titleText': 'Куратор Вокала',
+      'titles': ['vocal', 'dron'],
+      'achievements': [
+        {'id': 'novice', 'text': 'Новичок', 'desc': 'Сыграть первую раздачу', 'goal': 1, 'value': 1, 'unlocked': true},
+        {'id': 'lucky', 'text': 'Счастливчик', 'desc': 'Выиграть 10 раздач', 'goal': 10, 'value': 10, 'unlocked': true},
+        {'id': 'fortunate', 'text': 'Удачливый', 'desc': 'Выиграть 100 раздач', 'goal': 100, 'value': 97, 'unlocked': false},
+        {'id': 'quads', 'text': 'Мастер Каре', 'desc': 'Выиграть с каре', 'goal': 1, 'value': 0, 'unlocked': false},
+        {'id': 'highroller', 'text': 'Хайроллер', 'desc': 'Выиграть банк в 100 000 фишек', 'goal': 100000, 'value': 23500, 'unlocked': false},
+      ],
     });
   });
 
@@ -202,6 +221,18 @@ void main() {
       await shot(tester, '${id}_8_profile');
       await tester.drag(find.byType(ListView).first, const Offset(0, -900));
       await shot(tester, '${id}_8b_profile_pickers');
+      await tester.drag(find.byType(ListView).first, const Offset(0, -1400));
+      await shot(tester, '${id}_8c_profile_titles');
+    });
+
+    testWidgets('$id admin', skip: skipScreens, (WidgetTester tester) async {
+      await setPhone(tester);
+      await tester.pumpWidget(app(design, AdminUserScreen(pid: 100007, previewUser: currentAccount.value)));
+      await shot(tester, '${id}_10_admin_user');
+      await tester.drag(find.byType(ListView).first, const Offset(0, -1100));
+      await shot(tester, '${id}_10b_admin_user_frames');
+      await tester.pumpWidget(app(design, const PromoEditScreen()));
+      await shot(tester, '${id}_11_promo');
     });
 
     testWidgets('$id ranks', skip: skipScreens, (WidgetTester tester) async {

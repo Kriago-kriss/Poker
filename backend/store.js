@@ -172,12 +172,37 @@ export class RedisStore {
     return this.cmd.get(key);
   }
 
-  async set(key, value, ttlMs) {
-    await this.cmd.set(key, value, 'PX', ttlMs);
+  // ttlMs = 0 - хранить всегда.
+  async set(key, value, ttlMs = 0) {
+    if (ttlMs > 0) {
+      await this.cmd.set(key, value, 'PX', ttlMs);
+    } else {
+      await this.cmd.set(key, value);
+    }
   }
 
   async setNX(key, value, ttlMs) {
     return (await this.cmd.set(key, value, 'PX', ttlMs, 'NX')) === 'OK';
+  }
+
+  async del(key) {
+    await this.cmd.del(key);
+  }
+
+  async incr(key) {
+    return Number(await this.cmd.incr(key));
+  }
+
+  // Все ключи с таким началом (для админки: список игроков и промокодов).
+  async keys(prefix) {
+    const result = [];
+    let cursor = '0';
+    do {
+      const [next, batch] = await this.cmd.scan(cursor, 'MATCH', `${prefix}*`, 'COUNT', 500);
+      cursor = next;
+      result.push(...batch);
+    } while (cursor !== '0');
+    return Array.from(new Set(result));
   }
 
   async ping() {
@@ -306,7 +331,7 @@ export class MemoryStore {
     return this.read(key);
   }
 
-  async set(key, value, ttlMs) {
+  async set(key, value, ttlMs = 0) {
     this.write(key, value, ttlMs);
   }
 
@@ -316,6 +341,20 @@ export class MemoryStore {
     }
     this.write(key, value, ttlMs);
     return true;
+  }
+
+  async del(key) {
+    this.values.delete(key);
+  }
+
+  async incr(key) {
+    const value = Number(this.read(key) || 0) + 1;
+    this.write(key, String(value), 0);
+    return value;
+  }
+
+  async keys(prefix) {
+    return Array.from(this.values.keys()).filter((key) => key.startsWith(prefix) && this.read(key) !== null);
   }
 
   async ping() {

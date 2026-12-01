@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../net/account.dart';
+import '../platform/bridge.dart';
 import '../storage.dart';
+import 'admin_screen.dart';
 import 'design.dart';
 import 'widgets.dart';
 
-// Настройки: выбор дизайна. Дизайн меняется сразу, даже во время игры.
+// Настройки: выбор дизайна (меняется сразу, даже во время игры) и промокоды.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -13,6 +16,67 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  final TextEditingController promoController = TextEditingController();
+  bool redeeming = false;
+
+  @override
+  void initState() {
+    super.initState();
+    currentAccount.addListener(onAccount);
+  }
+
+  @override
+  void dispose() {
+    currentAccount.removeListener(onAccount);
+    promoController.dispose();
+    super.dispose();
+  }
+
+  void onAccount() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> redeem() async {
+    String code = promoController.text.trim();
+    if (code.isEmpty || redeeming) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      redeeming = true;
+    });
+    AccountResult result = await accountRequest('promo', {'code': code});
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      redeeming = false;
+    });
+    if (result.ok) {
+      promoController.clear();
+      telegramHaptic('heavy');
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Промокод принят!'),
+          content: Text(result.message.isEmpty ? 'Готово' : result.message, style: const TextStyle(fontSize: 17)),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Отлично')),
+          ],
+        ),
+      );
+    } else {
+      telegramHaptic('rigid');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result.error)));
+    }
+  }
+
+  void openAdmin() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (context) => const AdminScreen()));
+  }
+
   void chooseDesign(PokerDesign design) {
     currentDesign.value = design;
     SavedSettings settings = SavedSettings.load();
@@ -58,6 +122,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 'Дизайн видите только вы — у каждого игрока свой.',
                 style: TextStyle(color: d.textMuted, fontSize: 14),
               ),
+              const SizedBox(height: 28),
+              Text(
+                'Промокод',
+                style: TextStyle(color: d.text, fontSize: 20, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: promoController,
+                      // Без автозаглавных: код администратора различает регистр.
+                      textCapitalization: TextCapitalization.none,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      style: TextStyle(color: d.text, fontSize: 17, letterSpacing: 1),
+                      onSubmitted: (String value) => redeem(),
+                      decoration: InputDecoration(
+                        hintText: 'Введите промокод',
+                        prefixIcon: Icon(Icons.redeem_rounded, color: d.accent2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 120,
+                    child: AccentButton(
+                      label: redeeming ? '…' : 'Ввести',
+                      height: 54,
+                      fontSize: 17,
+                      onPressed: redeeming ? null : redeem,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Промокоды дают фишки, особые рамки и приписки.',
+                style: TextStyle(color: d.textMuted, fontSize: 14),
+              ),
+              if (currentAccount.value?.isAdmin == true) ...[
+                const SizedBox(height: 28),
+                SecondaryButton(
+                  label: 'Админ-панель',
+                  icon: Icons.admin_panel_settings_outlined,
+                  height: 56,
+                  fontSize: 18,
+                  onPressed: openAdmin,
+                ),
+              ],
             ],
           ),
         ),

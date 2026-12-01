@@ -126,6 +126,21 @@ Future<String?> httpPostJson(String url, String body) async {
   }
 }
 
+// ------------------------------------------------------------ фото из галереи
+
+@JS('pokerPickImage')
+external JSPromise<JSString?> _pickImage(int size);
+
+// Выбрать фото и уменьшить до size×size. null - ничего не выбрали, 'error' - не получилось.
+Future<String?> pickImageDataUrl(int size) async {
+  try {
+    JSString? result = await _pickImage(size).toDart;
+    return result?.toDart;
+  } catch (e) {
+    return 'error';
+  }
+}
+
 // ------------------------------------------------------------ Telegram Mini App
 
 @JS('Telegram')

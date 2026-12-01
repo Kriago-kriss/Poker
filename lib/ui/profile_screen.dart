@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../net/account.dart';
 import '../platform/bridge.dart';
@@ -17,12 +18,14 @@ String _formatDuration(Duration d) {
   return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
 }
 
-// Фишки на счету и бонус раз в 4 часа.
+// Фишки на счету и бонус раз в 4 часа. Время идёт по часам сервера и тогда,
+// когда игра закрыта; с autoClaim бонус забирается сам, как только зашли в игру.
 class BonusCard extends StatefulWidget {
   final AccountInfo account;
   final bool compact;
+  final bool autoClaim;
 
-  const BonusCard({super.key, required this.account, this.compact = false});
+  const BonusCard({super.key, required this.account, this.compact = false, this.autoClaim = false});
 
   @override
   State<BonusCard> createState() => _BonusCardState();
@@ -33,12 +36,42 @@ class _BonusCardState extends State<BonusCard> {
   bool busy = false;
   int burst = 0; // номер анимации «+10 000»
 
+  bool autoTried = false;
+
   @override
   void initState() {
     super.initState();
     ticker = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (mounted && !widget.account.bonusAvailable()) {
+      if (!mounted) {
+        return;
+      }
+      if (!widget.account.bonusAvailable()) {
+        autoTried = false;
         setState(() {});
+      } else {
+        maybeAutoClaim();
+      }
+    });
+    maybeAutoClaim();
+  }
+
+  @override
+  void didUpdateWidget(covariant BonusCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.account.bonusAvailable()) {
+      autoTried = false;
+    }
+    maybeAutoClaim();
+  }
+
+  void maybeAutoClaim() {
+    if (!widget.autoClaim || autoTried || busy || !widget.account.bonusAvailable()) {
+      return;
+    }
+    autoTried = true;
+    WidgetsBinding.instance.addPostFrameCallback((Duration time) {
+      if (mounted) {
+        claim(silent: true);
       }
     });
   }
@@ -49,7 +82,7 @@ class _BonusCardState extends State<BonusCard> {
     super.dispose();
   }
 
-  Future<void> claim() async {
+  Future<void> claim({bool silent = false}) async {
     setState(() {
       busy = true;
     });
@@ -65,7 +98,12 @@ class _BonusCardState extends State<BonusCard> {
     });
     if (result.ok) {
       telegramHaptic('heavy');
-    } else {
+      if (silent) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Бонус +${formatChips(result.claimed)} фишек зачислен на счёт'),
+        ));
+      }
+    } else if (!silent) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result.error)));
     }
   }
@@ -358,6 +396,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 Hero(tag: 'my-avatar', child: AvatarView(spec: a.avatar, name: a.name, size: 110, frame: a.frame)),
                 const SizedBox(height: 10),
                 Text(a.name, style: TextStyle(color: d.text, fontSize: 24, fontWeight: FontWeight.w900)),
+                if (a.titleText.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  TitleChip(text: a.titleText, fontSize: 13, special: isSpecialTitleText(a.titleText)),
+                ],
+                if (a.pid > 0)
+                  GestureDetector(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: '${a.pid}'));
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('ID ${a.pid} скопирован')));
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('ID ${a.pid}', style: TextStyle(color: d.textMuted, fontSize: 14, fontWeight: FontWeight.w700)),
+                          const SizedBox(width: 4),
+                          Icon(Icons.copy_rounded, size: 14, color: d.textMuted),
+                        ],
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 8),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -403,7 +463,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   color: a.net > 0 ? accent : (a.net < 0 ? const Color(0xFFFF6B6B) : null)),
               statTile(d, 'Выиграно', formatChips(a.won), color: accent),
               statTile(d, 'Проиграно', formatChips(a.lost), color: const Color(0xFFFF8A80)),
-              statTile(d, 'Лучший итог', formatChips(a.xp)),
+              statTile(d, 'Опыт звания', formatChips(a.xp)),
             ],
           ),
         ),
@@ -411,7 +471,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
           child: Text(
             'Звание растёт от чистого выигрыша — выигранные фишки минус проигранные '
-            '(считается лучший результат, проигрыш звание не отнимает).',
+            '(считается лучший результат, проигрыш звание не отнимает). '
+            'Игра с ботами идёт в раздачи и победы, но не в звание.',
             style: TextStyle(color: d.textMuted, fontSize: 12),
           ),
         ),
@@ -429,6 +490,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         buildAvatarPicker(d, a),
         sectionTitle(d, 'Рамка'),
         buildFramePicker(d, a),
+        sectionTitle(d, 'Приписка'),
+        buildTitlePicker(d, a),
         const SizedBox(height: 24),
       ];
       body = ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 16), children: items);
@@ -471,8 +534,59 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  // Фото из галереи: телефон сам уменьшает его до 320×320.
+  Future<void> pickPhoto() async {
+    String? data = await pickImageDataUrl(320);
+    if (data == null || !mounted) {
+      return;
+    }
+    if (data == 'error') {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не получилось открыть фото')));
+      return;
+    }
+    setState(() {
+      saving = true;
+    });
+    AccountResult result = await accountRequest('photo', {'photo': data});
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      saving = false;
+    });
+    if (result.ok) {
+      telegramHaptic('medium');
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result.error)));
+    }
+  }
+
   Widget buildAvatarPicker(PokerDesign d, AccountInfo a) {
     List<Widget> tiles = [];
+    Color accent = d.goldFrame ? d.accentLight : d.accent;
+    tiles.add(pickTile(
+      d,
+      selected: false,
+      onTap: saving ? null : pickPhoto,
+      child: Container(
+        width: 56,
+        height: 56,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: accent, width: 2),
+          color: accent.withAlpha(25),
+        ),
+        child: Icon(Icons.add_a_photo_outlined, color: accent, size: 24),
+      ),
+    ));
+    if (a.customPhoto.isNotEmpty) {
+      tiles.add(pickTile(
+        d,
+        selected: a.avatarChoice == 'photo',
+        onTap: () => save({'avatar': 'photo'}),
+        child: AvatarView(spec: a.customPhoto, name: a.name, size: 56),
+      ));
+    }
     if (a.hasPhoto) {
       bool selected = a.avatarChoice == 'tg' || a.avatarChoice.isEmpty;
       tiles.add(pickTile(
@@ -497,7 +611,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget buildFramePicker(PokerDesign d, AccountInfo a) {
     List<Widget> tiles = [];
     for (FrameInfo f in allFrames) {
-      bool locked = a.level < f.minLevel;
+      bool owned = !f.grant || a.frames.contains(f.id);
+      // Особые рамки, которых нет, не показываем вперемешку - только замком в конце.
+      bool locked = !owned || a.level < f.minLevel;
       Widget preview = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -512,7 +628,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           SizedBox(
             width: 70,
             child: Text(
-              locked ? 'с ${f.minLevel} ур.' : f.title,
+              !owned ? '${f.title}\nпо промокоду' : (locked ? 'с ${f.minLevel} ур.' : f.title),
               textAlign: TextAlign.center,
               maxLines: 2,
               style: TextStyle(color: locked ? d.textMuted : d.text, fontSize: 11, height: 1.1),
@@ -526,7 +642,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
         onTap: locked
             ? () {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text('Рамка откроется на уровне ${f.minLevel}: ${rankFullTitle(f.minLevel)}'),
+                  content: Text(!owned
+                      ? 'Рамку «${f.title}» можно получить только по промокоду'
+                      : 'Рамка откроется на уровне ${f.minLevel}: ${rankFullTitle(f.minLevel)}'),
                 ));
               }
             : () => save({'frame': f.id}),
@@ -534,6 +652,105 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ));
     }
     return Wrap(spacing: 4, runSpacing: 8, children: tiles);
+  }
+
+  // Приписки: особые (по промокоду) и достижения.
+  Widget buildTitlePicker(PokerDesign d, AccountInfo a) {
+    Color accent = d.goldFrame ? d.accentLight : d.accent;
+    Widget option(String id, Widget label, {bool locked = false, String hint = ''}) {
+      bool selected = a.title == id;
+      return GestureDetector(
+        onTap: locked
+            ? () {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(hint)));
+              }
+            : () => save({'title': id}),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: selected ? accent : Colors.transparent, width: 2),
+            color: selected ? accent.withAlpha(30) : null,
+          ),
+          child: Opacity(opacity: locked ? 0.45 : 1, child: label),
+        ),
+      );
+    }
+
+    List<Widget> special = [
+      option('', Text('Без приписки', style: TextStyle(color: d.text, fontSize: 13, fontWeight: FontWeight.w700))),
+      for (MapEntry<String, String> t in specialTitles.entries)
+        if (a.titles.contains(t.key)) option(t.key, TitleChip(text: t.value, fontSize: 13, special: true)),
+    ];
+    List<Widget> achievements = [];
+    for (AchievementInfo ach in a.achievements) {
+      achievements.add(Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: option(
+          ach.id,
+          Row(
+            children: [
+              Icon(
+                ach.unlocked ? Icons.emoji_events_rounded : Icons.lock_outline_rounded,
+                color: ach.unlocked ? const Color(0xFFFFC45C) : d.textMuted,
+                size: 26,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TitleChip(text: ach.text, fontSize: 13),
+                    const SizedBox(height: 3),
+                    Text(ach.desc, style: TextStyle(color: d.textMuted, fontSize: 12)),
+                    if (!ach.unlocked && ach.goal > 1) ...[
+                      const SizedBox(height: 4),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: LinearProgressIndicator(
+                          value: (ach.value / ach.goal).clamp(0.0, 1.0),
+                          minHeight: 5,
+                          color: accent,
+                          backgroundColor: const Color(0x33FFFFFF),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (!ach.unlocked && ach.goal > 1)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text('${formatChips(ach.value)}/${formatChips(ach.goal)}', style: TextStyle(color: d.textMuted, fontSize: 12)),
+                ),
+            ],
+          ),
+          locked: !ach.unlocked,
+          hint: 'Достижение «${ach.text}»: ${ach.desc.toLowerCase()}',
+        ),
+      ));
+    }
+    int unlocked = a.achievements.where((x) => x.unlocked).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: special),
+        if (a.titles.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 4, 6, 0),
+            child: Text('Особые приписки выдаются по промокоду.', style: TextStyle(color: d.textMuted, fontSize: 12)),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
+          child: Text(
+            'Достижения · $unlocked из ${a.achievements.length}',
+            style: TextStyle(color: d.text, fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+        ),
+        Panel(padding: const EdgeInsets.all(8), child: Column(children: achievements)),
+      ],
+    );
   }
 }
 

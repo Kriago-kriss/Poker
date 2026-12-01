@@ -177,7 +177,7 @@ export function evaluateFive(five) {
 const PLAYER_FIELDS = ['id', 'name', 'seat', 'stack', 'connected', 'sittingOut', 'leaving', 'rebuys',
   'timeouts', 'avatar', 'inHand', 'folded', 'allIn', 'bet', 'totalBet', 'acted', 'raiseBlocked',
   'cards', 'lastAction', 'showCards', 'handName', 'handScore', 'wonLastHand', 'handStack', 'revealed',
-  'bestCards', 'coreCards', 'frame', 'level'];
+  'bestCards', 'coreCards', 'frame', 'level', 'title', 'bot', 'handCategory'];
 
 export function newPlayer(id, name, seat, stack) {
   return {
@@ -210,6 +210,9 @@ export function newPlayer(id, name, seat, stack) {
     coreCards: [], // карты самой комбинации
     frame: '', // рамка аватарки
     level: 0, // уровень звания
+    title: '', // приписка под именем
+    bot: null, // у бота - его характер { tight, aggro, bluff }
+    handCategory: -1, // 0..8 - старшая карта .. стрит-флеш
   };
 }
 
@@ -509,6 +512,7 @@ export class PokerTable {
       p.showCards = false;
       p.handName = '';
       p.handScore = -1;
+      p.handCategory = -1;
       p.wonLastHand = 0;
       p.handStack = p.stack;
       p.revealed = false;
@@ -792,6 +796,7 @@ export class PokerTable {
         const value = evaluateBest(p.cards.concat(this.board));
         p.handScore = value.score;
         p.handName = value.name;
+        p.handCategory = value.category;
         p.bestCards = value.cards;
         p.coreCards = value.core;
         p.revealed = false;
@@ -947,6 +952,8 @@ export class PokerTable {
         avatar: p.avatar,
         frame: p.frame,
         level: p.level,
+        title: p.title || '',
+        bot: p.bot !== null && p.bot !== undefined,
         hasCards: p.inHand && !p.folded && p.cards.length > 0,
         cards: cardCodes,
         revealed: p.revealed,
