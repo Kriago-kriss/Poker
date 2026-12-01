@@ -35,8 +35,13 @@
 
 ### 3. Мини-приложение у бота
 
-В **@BotFather**: `/mybots` → бот → **Bot Settings** → **Configure Mini App** → **Enable Mini App**
-→ отправьте `https://aioker.vercel.app`.
+В **@BotFather** отправьте `/mybots` → нажмите на бота → **Bot Settings** → **Configure Mini App**
+→ **Enable Mini App** → отправьте `https://aioker.vercel.app`.
+(В новом оформлении BotFather: кнопка **Open** → бот → **Mini Apps** → **Main App** → вставьте адрес → **Save**.)
+
+Кнопка «Играть» слева от поля ввода в чате с ботом и ответ на `/start` настраиваются сами.
+Игра, созданная в BotFather через `/newgame`, тоже открывается, но в ней Telegram не сообщает,
+кто играет, поэтому игра спросит имя — удобнее мини-приложение.
 
 Это нужно, чтобы ссылки-приглашения открывали игру сразу за нужным столом.
 
