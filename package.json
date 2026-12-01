@@ -1,0 +1,14 @@
+{
+  "name": "poker-telegram",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test backend/test/*.test.mjs",
+    "selftest": "node backend/test/selftest.mjs",
+    "start": "node backend/local_server.js"
+  },
+  "dependencies": {
+    "ioredis": "^5.4.2",
+    "ws": "^8.18.0"
+  }
+}

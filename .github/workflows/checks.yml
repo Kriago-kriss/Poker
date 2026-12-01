@@ -1,0 +1,56 @@
+# Проверки при каждом изменении: правила покера, сервер (две копии + Redis, как на Vercel)
+# и сборка веб-версии игры. Саму игру выкладывает Vercel.
+name: Проверки
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Redis для проверки
+        run: sudo apt-get install -y redis-server
+
+      - name: Правила и вход через Telegram
+        run: |
+          npm ci
+          npm test
+
+      - name: Две копии сервера, общая память
+        run: node backend/test/selftest.mjs
+
+      - name: Две копии сервера и Redis
+        run: node backend/test/selftest.mjs --redis
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Сборка веб-версии
+        run: |
+          flutter pub get
+          flutter test test/widget_test.dart
+          flutter build web --release --no-web-resources-cdn
+          du -sh build/web
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: build/web
+          retention-days: 3

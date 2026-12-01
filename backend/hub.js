@@ -1,0 +1,814 @@
+// Игровой сервер: игроки подключаются по WebSocket, столы живут в общей базе (store.js).
+// Это перенос server/lib/room.dart и game_server.dart под Vercel:
+// - копий сервера может быть несколько, поэтому каждое изменение стола записывается
+//   в базу с проверкой версии и рассылается всем копиям;
+// - таймеры (время на ход, пауза перед раздачей) хранятся в самом столе как время срабатывания,
+//   их выполняет любая копия, у которой есть игроки этого стола.
+import { randomBytes, randomInt } from 'node:crypto';
+import { PokerTable } from './engine.js';
+import { callTelegram, checkInitData, fieldsWithoutCheck, userFromFields } from './telegram.js';
+
+// Символы кода стола: без похожих друг на друга (нет O/0, I/1).
+export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export const DEFAULT_PAUSES = {
+  afterShowdown: 7000,
+  afterFold: 3500,
+  beforeFirstHand: 2000,
+  runout: 1800,
+};
+
+const KICK_BLOCK_MS = 10 * 60 * 1000; // убранный игрок не может вернуться 10 минут
+const HEARTBEAT_MS = 10 * 1000; // как часто отмечаемся в базе
+const STALE_MS = 35 * 1000; // игрок без отметок столько времени - не в сети
+const PING_MS = 15 * 1000; // проверка, что телефон на связи
+
+// ------------------------------------------------------------ стол в базе
+
+export function parseRoom(text) {
+  const doc = JSON.parse(text);
+  doc.table = PokerTable.fromJSON(doc.table);
+  return doc;
+}
+
+// Время на ход и паузы. Записываем в стол время, когда что-то должно произойти.
+export function scheduleTimers(doc, now, pauses) {
+  const t = doc.table;
+  if (t.isBetting() && !t.runout && t.turnSeat >= 0) {
+    const p = t.playerAtSeat(t.turnSeat);
+    let seconds = t.turnSeconds;
+    if (!p.connected && (seconds === 0 || seconds > 20)) {
+      seconds = 20; // ждём переподключения, но не вечно
+    }
+    if (p.sittingOut) {
+      seconds = 2;
+    }
+    const key = `${t.handNumber}:${t.turnCounter}:${p.connected}:${p.sittingOut}`;
+    if (key !== doc.turnKey) {
+      doc.turnKey = key;
+      doc.turnDeadline = seconds > 0 ? now + seconds * 1000 : 0;
+    }
+  } else {
+    doc.turnKey = '';
+    doc.turnDeadline = 0;
+  }
+
+  if (t.runout && t.isBetting()) {
+    if (!doc.runoutAt) {
+      doc.runoutAt = now + pauses.runout;
+    }
+  } else {
+    doc.runoutAt = 0;
+  }
+
+  if (readyForNextHand(t)) {
+    if (!doc.nextHandAt) {
+      let ms = pauses.beforeFirstHand;
+      if (t.stage === 'handover') {
+        ms = t.showdown ? pauses.afterShowdown : pauses.afterFold;
+      }
+      doc.nextHandAt = now + ms;
+    }
+  } else {
+    doc.nextHandAt = 0;
+  }
+}
+
+function readyForNextHand(t) {
+  const betweenHands = t.stage === 'waiting' || t.stage === 'handover';
+  return betweenHands && t.gameStarted && !t.paused && t.canStartHand();
+}
+
+// Выполнить то, чему пришло время. Возвращает true, если что-то изменилось.
+export function applyDue(doc, now) {
+  const t = doc.table;
+  if (doc.turnDeadline && now >= doc.turnDeadline) {
+    doc.turnDeadline = 0;
+    t.timeoutTurn();
+    return true;
+  }
+  if (doc.runoutAt && now >= doc.runoutAt) {
+    doc.runoutAt = 0;
+    t.runoutStep();
+    return true;
+  }
+  if (doc.nextHandAt && now >= doc.nextHandAt) {
+    doc.nextHandAt = 0;
+    if (readyForNextHand(t)) {
+      t.startHand();
+    }
+    return true;
+  }
+  return false;
+}
+
+// Хозяин ушёл - управление переходит следующему игроку.
+function passHost(doc) {
+  const sorted = doc.table.players.slice().sort((a, b) => a.seat - b.seat);
+  for (const p of sorted) {
+    if (!p.leaving && p.id !== doc.hostId) {
+      doc.hostId = p.id;
+      doc.table.addLog(`${p.name} теперь хозяин стола`);
+      return;
+    }
+  }
+}
+
+function toInt(value, fallback) {
+  return Number.isSafeInteger(value) ? value : fallback;
+}
+
+function clampInt(value, fallback, minValue, maxValue) {
+  let result = toInt(value, fallback);
+  if (result < minValue) {
+    result = minValue;
+  }
+  if (result > maxValue) {
+    result = maxValue;
+  }
+  return result;
+}
+
+// Аватарки берём только с серверов Telegram.
+function isTelegramPhoto(url) {
+  try {
+    const u = new URL(url);
+    const host = u.hostname;
+    const ok = ['t.me', 'telegram.org', 'telesco.pe', 'cdn-telegram.org'].some((h) => host === h || host.endsWith(`.${h}`));
+    return u.protocol === 'https:' && ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+function cut(text, length) {
+  return Array.from(text).slice(0, length).join('');
+}
+
+// ------------------------------------------------------------ сервер
+
+export class GameHub {
+  constructor({
+    store,
+    botToken = '',
+    allowGuests = true,
+    pauses = DEFAULT_PAUSES,
+    maxConnectionMs = 0,
+    heartbeatMs = HEARTBEAT_MS,
+    staleMs = STALE_MS,
+  }) {
+    this.store = store;
+    this.heartbeatMs = heartbeatMs;
+    this.staleMs = staleMs;
+    this.botToken = botToken;
+    this.allowGuests = allowGuests;
+    this.pauses = pauses;
+    this.maxConnectionMs = maxConnectionMs; // для проверок: закрывать связь как Vercel через 5 минут
+    this.connections = new Set();
+    this.rooms = new Map(); // код -> стол, за которым есть игроки на этой копии сервера
+    this.botUsername = '';
+    this.botUsernameAt = 0;
+    this.pingTimer = setInterval(() => this.pingAll(), PING_MS);
+    this.pingTimer.unref();
+  }
+
+  close() {
+    clearInterval(this.pingTimer);
+    for (const c of this.connections) {
+      c.ws.terminate();
+    }
+    for (const room of this.rooms.values()) {
+      clearTimeout(room.timer);
+      clearInterval(room.heartbeat);
+    }
+    this.rooms.clear();
+  }
+
+  // ---------------------------------------------------------- подключения
+
+  handleSocket(ws) {
+    const c = {
+      ws,
+      id: randomBytes(9).toString('base64url'),
+      userId: '',
+      name: '',
+      avatar: '',
+      code: '', // за каким столом
+      joined: false,
+      leaving: false,
+      alive: true,
+      queue: Promise.resolve(),
+    };
+    this.connections.add(c);
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) {
+        return;
+      }
+      let msg;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch (e) {
+        return;
+      }
+      if (!msg || typeof msg !== 'object') {
+        return;
+      }
+      // Сообщения одного игрока выполняем строго по очереди.
+      c.queue = c.queue.then(() => this.handleMessage(c, msg)).catch((e) => {
+        console.log(`Ошибка: ${e.stack || e}`);
+        this.send(c, { type: 'error', message: 'Сервер занят, попробуйте ещё раз' });
+      });
+    });
+    ws.on('pong', () => {
+      c.alive = true;
+    });
+    ws.on('error', () => {});
+    ws.on('close', () => {
+      this.connections.delete(c);
+      c.queue = c.queue.then(() => this.leaveRoom(c, false)).catch((e) => console.log(`Ошибка: ${e.stack || e}`));
+    });
+    if (this.maxConnectionMs > 0) {
+      const timer = setTimeout(() => ws.close(1001, 'max duration'), this.maxConnectionMs);
+      timer.unref();
+    }
+  }
+
+  pingAll() {
+    for (const c of this.connections) {
+      if (!c.alive) {
+        c.ws.terminate();
+        continue;
+      }
+      c.alive = false;
+      try {
+        c.ws.ping();
+      } catch (e) {
+        // Сокет уже закрыт.
+      }
+    }
+  }
+
+  send(c, msg) {
+    if (c.ws.readyState === 1) {
+      c.ws.send(JSON.stringify(msg));
+    }
+  }
+
+  fatal(c, message) {
+    this.send(c, { type: 'fatal', message });
+  }
+
+  async handleMessage(c, msg) {
+    const type = String(msg.type || '');
+    if (type === 'ping') {
+      return;
+    }
+    if (type === 'hello') {
+      await this.login(c, msg);
+      return;
+    }
+    if (c.userId === '') {
+      this.fatal(c, 'Сначала нужно войти');
+      return;
+    }
+    if (type === 'create') {
+      await this.leaveRoom(c, false);
+      await this.createRoom(c, msg);
+      return;
+    }
+    if (type === 'join') {
+      const code = String(msg.code || '').trim().toUpperCase().substring(0, 8);
+      if (c.code !== code) {
+        await this.leaveRoom(c, false);
+      }
+      await this.joinRoom(c, code);
+      return;
+    }
+    if (c.code !== '' && c.joined) {
+      await this.roomMessage(c, type, msg);
+    }
+  }
+
+  // Вход: через Telegram (initData с подписью) или гостем.
+  async login(c, msg) {
+    const initData = String(msg.initData || '');
+    if (initData !== '') {
+      let fields = null;
+      if (this.botToken !== '') {
+        fields = checkInitData(initData, this.botToken);
+      } else if (this.allowGuests) {
+        fields = fieldsWithoutCheck(initData);
+      }
+      const user = fields ? userFromFields(fields) : null;
+      if (!user) {
+        this.fatal(c, 'Не удалось проверить вход через Telegram. Перезапустите игру.');
+        return;
+      }
+      c.userId = `tg${user.id}`;
+      c.name = user.name;
+      c.avatar = '';
+      if (isTelegramPhoto(user.photoUrl)) {
+        c.avatar = `api/avatar?u=${c.userId}`;
+        await this.store.set(`poker:avatar:${c.userId}`, user.photoUrl, 7 * 24 * 3600 * 1000);
+      }
+    } else if (this.allowGuests) {
+      let guestId = String(msg.guestId || '').replace(/[^a-zA-Z0-9]/g, '');
+      const name = cut(String(msg.guestName || '').trim(), 16);
+      if (guestId === '' || name === '') {
+        this.fatal(c, 'Нужно указать имя');
+        return;
+      }
+      guestId = guestId.substring(0, 32);
+      c.userId = `g_${guestId}`;
+      c.name = name;
+    } else {
+      this.fatal(c, 'Откройте игру через Telegram-бота');
+      return;
+    }
+    this.send(c, {
+      type: 'welcome',
+      userId: c.userId,
+      name: c.name,
+      botUsername: await this.getBotUsername(),
+    });
+  }
+
+  // Имя бота нужно для ссылки-приглашения. Спрашиваем у Telegram раз в несколько часов.
+  async getBotUsername() {
+    if (this.botToken === '') {
+      return '';
+    }
+    // Имя известно - держим 6 часов; Telegram не ответил - не спрашиваем 5 минут.
+    const age = Date.now() - this.botUsernameAt;
+    if ((this.botUsername !== '' && age < 6 * 3600 * 1000) || (this.botUsername === '' && age < 5 * 60 * 1000)) {
+      return this.botUsername;
+    }
+    let name = await this.store.get('poker:bot:username');
+    if (!name) {
+      const me = await callTelegram(this.botToken, 'getMe', {});
+      name = me ? String(me.username || '') : '';
+      if (name !== '') {
+        await this.store.set('poker:bot:username', name, 6 * 3600 * 1000);
+      }
+    }
+    this.botUsername = name || '';
+    this.botUsernameAt = Date.now();
+    return this.botUsername;
+  }
+
+  // ---------------------------------------------------------- стол на этой копии сервера
+
+  // Начать следить за столом: подписка на изменения, таймеры, отметки «на связи».
+  async openRoom(code) {
+    let room = this.rooms.get(code);
+    if (room) {
+      await room.ready;
+      return room;
+    }
+    room = {
+      code,
+      v: 0,
+      text: '',
+      doc: null,
+      conns: new Set(),
+      chain: Promise.resolve(), // изменения стола с этой копии - по очереди
+      timer: null,
+      heartbeat: null,
+      handler: null,
+    };
+    room.handler = (v, text) => this.applyRoom(code, v, text);
+    this.rooms.set(code, room);
+    room.ready = this.store.subscribe(code, room.handler);
+    room.heartbeat = setInterval(() => {
+      this.heartbeat(room).catch((e) => console.log(`Отметка: ${e.message}`));
+    }, this.heartbeatMs);
+    await room.ready;
+    return room;
+  }
+
+  // Больше нет игроков этого стола на этой копии сервера.
+  async closeRoomIfEmpty(code) {
+    const room = this.rooms.get(code);
+    if (!room || room.conns.size > 0) {
+      return;
+    }
+    this.rooms.delete(code);
+    clearTimeout(room.timer);
+    clearInterval(room.heartbeat);
+    await this.store.unsubscribe(code, room.handler);
+  }
+
+  // Пришла новая версия стола (своя или с другой копии сервера).
+  applyRoom(code, v, text) {
+    const room = this.rooms.get(code);
+    if (!room || v <= room.v) {
+      return;
+    }
+    room.v = v;
+    room.text = text;
+    room.doc = parseRoom(text);
+    this.armTimer(room);
+    this.broadcast(room);
+  }
+
+  armTimer(room) {
+    clearTimeout(room.timer);
+    room.timer = null;
+    const doc = room.doc;
+    let due = 0;
+    for (const at of [doc.turnDeadline, doc.runoutAt, doc.nextHandAt]) {
+      if (at && (due === 0 || at < due)) {
+        due = at;
+      }
+    }
+    if (due === 0) {
+      return;
+    }
+    // Небольшой разброс, чтобы копии сервера не толкались в одну миллисекунду.
+    const delay = Math.max(0, due - Date.now()) + randomInt(25);
+    room.timer = setTimeout(() => {
+      room.timer = null;
+      this.mutate(room.code, (d, now) => (applyDue(d, now) ? {} : { noWrite: true })).catch((e) => {
+        console.log(`Таймер: ${e.message}`);
+      });
+    }, delay);
+  }
+
+  broadcast(room) {
+    const doc = room.doc;
+    let msLeft = 0;
+    if (doc.turnDeadline) {
+      msLeft = Math.max(0, doc.turnDeadline - Date.now());
+    }
+    for (const c of Array.from(room.conns)) {
+      if (!c.joined || c.leaving) {
+        continue;
+      }
+      const live = doc.live[c.userId];
+      const player = doc.table.playerById(c.userId);
+      if (live !== c.id) {
+        const kickedAt = doc.kicked[c.userId];
+        if (kickedAt && (!player || player.leaving)) {
+          this.dropConnection(c, 'Хозяин убрал вас из-за стола');
+          continue;
+        }
+        if (live) {
+          this.dropConnection(c, 'Вы открыли этот стол в другом окне');
+          continue;
+        }
+        if (!player || player.leaving) {
+          this.dropConnection(c, 'Вы больше не за этим столом');
+          continue;
+        }
+        // Нас посчитали отключившимися, хотя связь есть - отмечаемся снова.
+        this.reclaimSeat(c);
+      }
+      this.sendState(room, c, msLeft);
+    }
+  }
+
+  sendState(room, c, msLeft) {
+    const doc = room.doc;
+    const state = doc.table.stateFor(c.userId, c.userId === doc.hostId, doc.tableName, msLeft);
+    state.code = room.code;
+    this.send(c, state);
+  }
+
+  // Отключить окно от стола без изменения самого стола.
+  dropConnection(c, message) {
+    const room = this.rooms.get(c.code);
+    if (room) {
+      room.conns.delete(c);
+    }
+    const code = c.code;
+    c.code = '';
+    c.joined = false;
+    this.fatal(c, message);
+    c.ws.close();
+    this.closeRoomIfEmpty(code).catch(() => {});
+  }
+
+  reclaimSeat(c) {
+    if (c.reclaiming) {
+      return;
+    }
+    c.reclaiming = true;
+    const code = c.code;
+    this.mutate(code, (doc) => {
+      const p = doc.table.playerById(c.userId);
+      if (doc.live[c.userId] || !p || p.leaving || c.code !== code) {
+        return { noWrite: true };
+      }
+      doc.live[c.userId] = c.id;
+      p.connected = true;
+      return {};
+    })
+      .catch(() => {})
+      .finally(() => {
+        c.reclaiming = false;
+      });
+  }
+
+  // Изменить стол: прочитать, применить fn, записать с проверкой версии.
+  // Если кто-то успел изменить стол раньше - повторяем с новой версией.
+  // fn(doc, now) может вернуть { noWrite: true } - тогда ничего не записываем.
+  async mutate(code, fn) {
+    const room = this.rooms.get(code);
+    const run = async () => {
+      let cur = room && room.text ? { v: room.v, text: room.text } : await this.store.getRoom(code);
+      for (let attempt = 0; attempt < 12; attempt++) {
+        if (!cur || !cur.text) {
+          return { missing: true };
+        }
+        const doc = parseRoom(cur.text);
+        const now = Date.now();
+        const result = fn(doc, now) || {};
+        if (result.noWrite) {
+          return result;
+        }
+        scheduleTimers(doc, now, this.pauses);
+        const text = JSON.stringify(doc);
+        const r = await this.store.casRoom(code, cur.v, text);
+        if (r.ok) {
+          this.applyRoom(code, r.v, text);
+          return result;
+        }
+        if (r.text) {
+          this.applyRoom(code, r.v, r.text);
+        }
+        cur = r.text ? { v: r.v, text: r.text } : null;
+      }
+      throw new Error('стол занят');
+    };
+    if (!room) {
+      return run();
+    }
+    const result = room.chain.then(run);
+    room.chain = result.catch(() => {});
+    return result;
+  }
+
+  // Раз в 10 секунд: «мы на связи», продление жизни стола и поиск пропавших игроков.
+  async heartbeat(room) {
+    const ids = [];
+    for (const c of room.conns) {
+      if (c.joined && room.doc && room.doc.live[c.userId] === c.id) {
+        ids.push(c.userId);
+      }
+    }
+    const now = Date.now();
+    const result = await this.store.heartbeat(room.code, ids, now);
+    if (result.room) {
+      this.applyRoom(room.code, result.room.v, result.room.text);
+    }
+    if (!room.doc) {
+      return;
+    }
+    // Игроки, чья копия сервера пропала, не успев сообщить об отключении.
+    for (const [userId, connId] of Object.entries(room.doc.live)) {
+      const seenAt = result.seen[userId] || 0;
+      if (now - seenAt > this.staleMs) {
+        await this.markDisconnected(room.code, userId, connId);
+      }
+    }
+  }
+
+  async markDisconnected(code, userId, connId) {
+    await this.mutate(code, (doc) => {
+      if (doc.live[userId] !== connId) {
+        return { noWrite: true };
+      }
+      delete doc.live[userId];
+      const p = doc.table.playerById(userId);
+      if (p && !p.leaving) {
+        p.connected = false;
+        doc.table.addLog(`${p.name} отключился`);
+      }
+      return {};
+    });
+  }
+
+  // ---------------------------------------------------------- вход за стол
+
+  newCode() {
+    let code = '';
+    for (let i = 0; i < 4; i++) {
+      code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+    }
+    return code;
+  }
+
+  async createRoom(c, msg) {
+    let tableName = cut(String(msg.tableName || '').trim(), 24);
+    if (tableName === '') {
+      tableName = 'Стол друзей';
+    }
+    const smallBlind = clampInt(msg.smallBlind, 10, 1, 1000000);
+    const bigBlind = clampInt(msg.bigBlind, 20, 1, 1000000);
+    const startStack = clampInt(msg.startStack, 1000, 1, 100000000);
+    const turnSeconds = clampInt(msg.turnSeconds, 30, 0, 600);
+    if (bigBlind < smallBlind) {
+      this.fatal(c, 'Большой блайнд должен быть не меньше малого');
+      return;
+    }
+    if (startStack < bigBlind * 2) {
+      this.fatal(c, 'Стартовый стек должен быть хотя бы в 2 раза больше большого блайнда');
+      return;
+    }
+
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const code = this.newCode();
+      const table = new PokerTable({ smallBlind, bigBlind, startStack, turnSeconds });
+      // У игроков постоянные id, поэтому места по имени не занимаем.
+      table.nameTakeover = false;
+      const p = table.addPlayer(c.userId, c.name);
+      p.avatar = c.avatar;
+      const now = Date.now();
+      const doc = {
+        code,
+        tableName,
+        hostId: c.userId,
+        table,
+        live: { [c.userId]: c.id },
+        kicked: {},
+        turnKey: '',
+        turnDeadline: 0,
+        runoutAt: 0,
+        nextHandAt: 0,
+      };
+      scheduleTimers(doc, now, this.pauses);
+      const room = await this.openRoom(code);
+      c.code = code;
+      room.conns.add(c);
+      await this.store.touchSeen(code, c.userId, now);
+      const text = JSON.stringify(doc);
+      const r = await this.store.casRoom(code, 0, text);
+      if (r.ok) {
+        c.joined = true;
+        this.applyRoom(code, r.v, text);
+        return;
+      }
+      // Такой код уже занят - пробуем другой.
+      room.conns.delete(c);
+      c.code = '';
+      await this.closeRoomIfEmpty(code);
+    }
+    this.fatal(c, 'Не удалось создать стол, попробуйте ещё раз');
+  }
+
+  async joinRoom(c, code) {
+    if (code === '' || !/^[A-Z0-9]+$/.test(code)) {
+      this.fatal(c, 'Неверный код стола');
+      return;
+    }
+    const room = await this.openRoom(code);
+    c.code = code;
+    c.joined = false;
+    room.conns.add(c);
+    await this.store.touchSeen(code, c.userId, Date.now());
+    const result = await this.mutate(code, (doc, now) => {
+      const kickedAt = doc.kicked[c.userId];
+      if (kickedAt && now - kickedAt < KICK_BLOCK_MS) {
+        return { noWrite: true, fatal: 'Хозяин убрал вас из-за стола' };
+      }
+      delete doc.kicked[c.userId];
+      const p = doc.table.addPlayer(c.userId, c.name);
+      if (p === null) {
+        return { noWrite: true, fatal: 'За столом нет свободных мест' };
+      }
+      p.avatar = c.avatar;
+      doc.live[c.userId] = c.id;
+      return {};
+    });
+    if (result.missing || result.fatal) {
+      room.conns.delete(c);
+      c.code = '';
+      if (result.missing) {
+        this.fatal(c, `Стол ${code} не найден. Возможно, он уже закрыт.`);
+      } else {
+        this.fatal(c, result.fatal);
+      }
+      await this.closeRoomIfEmpty(code);
+      return;
+    }
+    c.joined = true;
+    // Отправляем состояние сразу: рассылка прошла, пока окно ещё входило.
+    if (room.doc && room.doc.live[c.userId] === c.id) {
+      const msLeft = room.doc.turnDeadline ? Math.max(0, room.doc.turnDeadline - Date.now()) : 0;
+      this.sendState(room, c, msLeft);
+    }
+  }
+
+  // Окно закрылось или игрок перешёл к другому столу.
+  async leaveRoom(c, explicit) {
+    const code = c.code;
+    if (code === '') {
+      return;
+    }
+    const room = this.rooms.get(code);
+    const wasJoined = c.joined;
+    c.joined = false;
+    if (wasJoined && !explicit) {
+      await this.mutate(code, (doc) => {
+        if (doc.live[c.userId] !== c.id) {
+          return { noWrite: true };
+        }
+        delete doc.live[c.userId];
+        const p = doc.table.playerById(c.userId);
+        if (p && !p.leaving) {
+          p.connected = false;
+          doc.table.addLog(`${p.name} отключился`);
+        }
+        return {};
+      }).catch((e) => console.log(`Отключение: ${e.message}`));
+    }
+    if (room) {
+      room.conns.delete(c);
+    }
+    c.code = '';
+    await this.closeRoomIfEmpty(code);
+  }
+
+  // ---------------------------------------------------------- действия за столом
+
+  async roomMessage(c, type, msg) {
+    const code = c.code;
+    if (type === 'leave') {
+      c.leaving = true;
+    }
+    const result = await this.mutate(code, (doc, now) => {
+      if (doc.live[c.userId] !== c.id) {
+        return { noWrite: true };
+      }
+      const t = doc.table;
+      const playerId = c.userId;
+      const isHost = playerId === doc.hostId;
+      let error = null;
+
+      if (type === 'action') {
+        error = t.handleAction(playerId, String(msg.action || ''), toInt(msg.amount, 0));
+      } else if (type === 'rebuy') {
+        error = t.rebuy(playerId);
+      } else if (type === 'sitout') {
+        t.setSittingOut(playerId, msg.value === true);
+      } else if (type === 'leave') {
+        t.removePlayer(playerId);
+        delete doc.live[playerId];
+        if (isHost) {
+          passHost(doc);
+        }
+        return { left: true };
+      } else if (type === 'start' && isHost) {
+        if (!t.canStartHand()) {
+          error = 'Нужно минимум 2 игрока с фишками';
+        } else {
+          t.gameStarted = true;
+          t.paused = false;
+          t.addLog('Игра началась!');
+        }
+      } else if (type === 'pause' && isHost) {
+        t.paused = !t.paused;
+        t.addLog(t.paused ? 'Пауза после этой раздачи' : 'Игра продолжается');
+      } else if (type === 'settings' && isHost) {
+        error = t.updateSettings(
+          toInt(msg.smallBlind, t.smallBlind),
+          toInt(msg.bigBlind, t.bigBlind),
+          toInt(msg.startStack, t.startStack),
+          clampInt(msg.turnSeconds, t.turnSeconds, 0, 600),
+        );
+      } else if (type === 'kick' && isHost) {
+        const kickId = String(msg.playerId || '');
+        if (kickId === playerId || !t.playerById(kickId)) {
+          return { noWrite: true };
+        }
+        t.removePlayer(kickId);
+        delete doc.live[kickId];
+        doc.kicked[kickId] = now;
+      } else {
+        return { noWrite: true };
+      }
+      // Ошибка - значит стол не менялся.
+      if (error) {
+        return { noWrite: true, error };
+      }
+      return {};
+    });
+
+    if (result.error) {
+      this.send(c, { type: 'error', message: result.error });
+    }
+    if (type === 'leave') {
+      c.leaving = false;
+      if (result.left) {
+        const room = this.rooms.get(code);
+        if (room) {
+          room.conns.delete(c);
+        }
+        c.code = '';
+        c.joined = false;
+        this.send(c, { type: 'left' });
+        await this.closeRoomIfEmpty(code);
+      }
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import '../platform/bridge.dart';
 import '../storage.dart';
@@ -9,7 +10,7 @@ String serverSocketUrl() {
   Uri page = Uri.base;
   String scheme = page.scheme == 'https' ? 'wss' : 'ws';
   String port = page.hasPort ? ':${page.port}' : '';
-  return '$scheme://${page.host}$port/ws';
+  return '$scheme://${page.host}$port/api/ws';
 }
 
 // Сообщение для входа: из Telegram (с подписью) или как гость.
@@ -23,17 +24,27 @@ Map<String, dynamic> helloMessage() {
 }
 
 // Подключение к серверу. Само переподключается, если связь пропала.
+//
+// Сервер на Vercel закрывает каждое подключение через 5 минут. Поэтому примерно
+// раз в 4 минуты приложение заранее открывает новое подключение, входит за стол
+// и только потом закрывает старое - игрок ничего не замечает.
 class PokerClient {
   final String url;
   final Map<String, dynamic> hello;
   Map<String, dynamic> enter; // create (новый стол) или join (вход по коду)
 
-  GameSocket? socket;
+  GameSocket? socket; // рабочее подключение
+  GameSocket? nextSocket; // новое подключение, пока переходим на него
   bool connected = false;
   bool closedByUser = false;
+  bool seated = false; // сервер уже прислал состояние стола
+  int failures = 0; // неудачных попыток подряд
   Timer? retryTimer;
   Timer? pingTimer;
+  Timer? handoffTimer;
+  Timer? lostTimer; // показать «связь потеряна» не сразу, а если не вернулась быстро
   String botUsername = '';
+  final Random random = Random();
 
   // Что делать при событиях (задаёт экран стола).
   void Function(Map<String, dynamic> state)? onState;
@@ -43,40 +54,71 @@ class PokerClient {
 
   PokerClient({required this.url, required this.hello, required this.enter});
 
+  GameSocket openSocket() {
+    GameSocket s = GameSocket(url);
+    s.onOpen = () {
+      s.send(jsonEncode(hello));
+      s.send(jsonEncode(enter));
+    };
+    s.onMessage = (String data) {
+      handleMessage(s, data);
+    };
+    s.onClose = () {
+      handleClose(s);
+    };
+    return s;
+  }
+
   void connect() {
     if (closedByUser) {
       return;
     }
-    GameSocket s = GameSocket(url);
-    socket = s;
-    s.onOpen = () {
-      connected = true;
-      onConnectionChanged?.call(true);
-      send(hello);
-      send(enter);
-    };
-    s.onMessage = handleMessage;
-    s.onClose = () {
-      if (socket != s) {
-        return;
-      }
-      socket = null;
-      if (connected) {
-        connected = false;
-        onConnectionChanged?.call(false);
-      }
-      if (!closedByUser) {
-        retryTimer?.cancel();
-        retryTimer = Timer(const Duration(seconds: 2), connect);
-      }
-    };
-    // Раз в 25 секунд «пингуем» сервер, чтобы бесплатный хостинг не уснул посреди игры.
+    socket = openSocket();
+    // Раз в 25 секунд напоминаем серверу, что мы на связи.
     pingTimer ??= Timer.periodic(const Duration(seconds: 25), (timer) {
       send({'type': 'ping'});
     });
   }
 
-  void handleMessage(String data) {
+  // Подключение заработало: сервер прислал состояние стола.
+  void markConnected() {
+    failures = 0;
+    lostTimer?.cancel();
+    lostTimer = null;
+    if (!connected) {
+      connected = true;
+      onConnectionChanged?.call(true);
+    }
+    // Следующий переход на новое подключение - через 4 минуты с небольшим разбросом.
+    handoffTimer?.cancel();
+    handoffTimer = Timer(Duration(seconds: 225 + random.nextInt(30)), startHandoff);
+  }
+
+  void startHandoff() {
+    if (closedByUser || nextSocket != null || socket == null || !seated) {
+      return;
+    }
+    nextSocket = openSocket();
+    // Если новое подключение не заработало за 15 секунд - бросаем его и пробуем позже.
+    GameSocket attempt = nextSocket!;
+    Timer(const Duration(seconds: 15), () {
+      if (nextSocket == attempt) {
+        nextSocket = null;
+        attempt.close();
+        handoffTimer = Timer(const Duration(seconds: 10), startHandoff);
+      }
+    });
+  }
+
+  // Новое подключение уже за столом - старое больше не нужно.
+  void switchToNext() {
+    GameSocket? old = socket;
+    socket = nextSocket;
+    nextSocket = null;
+    old?.close();
+  }
+
+  void handleMessage(GameSocket s, String data) {
     Map<String, dynamic> msg;
     try {
       msg = jsonDecode(data) as Map<String, dynamic>;
@@ -84,12 +126,34 @@ class PokerClient {
       return;
     }
     String type = (msg['type'] ?? '').toString();
+
+    if (s == nextSocket) {
+      if (type == 'state') {
+        switchToNext();
+      } else if (type == 'fatal') {
+        // Новое подключение не пустили (например, стол закрыт) - разберётся старое.
+        nextSocket = null;
+        s.close();
+        return;
+      } else {
+        return;
+      }
+    } else if (s != socket) {
+      return; // старое подключение
+    } else if (nextSocket != null && type == 'fatal') {
+      // Сервер закрыл старое подключение, потому что новое уже вошло за стол.
+      switchToNext();
+      return;
+    }
+
     if (type == 'state') {
       // Стол создан - при переподключении входим в него по коду, а не создаём новый.
       Object? code = msg['code'];
       if (enter['type'] == 'create' && code is String) {
         enter = {'type': 'join', 'code': code};
       }
+      seated = true;
+      markConnected();
       onState?.call(msg);
     } else if (type == 'welcome') {
       botUsername = (msg['botUsername'] ?? '').toString();
@@ -100,6 +164,40 @@ class PokerClient {
       onFatal?.call((msg['message'] ?? '').toString());
     } else if (type == 'left') {
       close();
+    }
+  }
+
+  void handleClose(GameSocket s) {
+    if (s == nextSocket) {
+      nextSocket = null;
+      return;
+    }
+    if (s != socket || closedByUser) {
+      return;
+    }
+    if (nextSocket != null) {
+      switchToNext();
+      return;
+    }
+    socket = null;
+    handoffTimer?.cancel();
+    // Сразу переподключаемся; если не выходит - всё реже.
+    failures++;
+    int delayMs = 200;
+    if (failures > 1) {
+      delayMs = min(5000, 1000 * (failures - 1));
+    }
+    retryTimer?.cancel();
+    retryTimer = Timer(Duration(milliseconds: delayMs), connect);
+    // Плашку «связь потеряна» показываем, только если быстро вернуться не вышло.
+    if (connected && lostTimer == null) {
+      lostTimer = Timer(const Duration(milliseconds: 2500), () {
+        lostTimer = null;
+        if (connected) {
+          connected = false;
+          onConnectionChanged?.call(false);
+        }
+      });
     }
   }
 
@@ -115,8 +213,12 @@ class PokerClient {
     closedByUser = true;
     retryTimer?.cancel();
     pingTimer?.cancel();
+    handoffTimer?.cancel();
+    lostTimer?.cancel();
     socket?.close();
+    nextSocket?.close();
     socket = null;
+    nextSocket = null;
     connected = false;
   }
 }
