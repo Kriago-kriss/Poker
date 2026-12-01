@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   server:
     runs-on: ubuntu-latest
@@ -54,3 +57,16 @@ jobs:
           name: web
           path: build/web
           retention-days: 3
+
+      # Запуск вручную (Actions → Проверки → Run workflow) кладёт сборку в ветку web-build,
+      # чтобы её можно было проверить на компьютере: npm start с WEB_DIR=папка сборки.
+      - name: Сборка в ветку web-build
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build/web
+          git init -q -b web-build
+          git add .
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Сборка ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" web-build
