@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../net/account.dart';
 import 'design.dart';
+import 'profile_art.dart';
 import 'table_screen.dart';
 import 'widgets.dart';
 
@@ -123,6 +125,15 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
               ),
               const SizedBox(height: 16),
               numberField(stackController, 'Фишек у каждого на старте'),
+              if (currentAccount.value != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+                  child: Text(
+                    'Фишки за стол берутся с вашего счёта (на счету ${formatChips(currentAccount.value!.balance)}), '
+                    'а когда вы выходите — возвращаются на счёт. У друзей так же.',
+                    style: TextStyle(color: d.textMuted, fontSize: 13),
+                  ),
+                ),
               const SizedBox(height: 16),
               Row(
                 children: [

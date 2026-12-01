@@ -47,7 +47,8 @@ class ScreenBackground extends StatelessWidget {
 }
 
 // Кнопка с любыми цветами. Остальные кнопки построены на ней.
-class PokerButton extends StatelessWidget {
+// При нажатии кнопка чуть «утапливается».
+class PokerButton extends StatefulWidget {
   final String label;
   final VoidCallback? onPressed;
   final Color background;
@@ -72,7 +73,23 @@ class PokerButton extends StatelessWidget {
   });
 
   @override
+  State<PokerButton> createState() => _PokerButtonState();
+}
+
+class _PokerButtonState extends State<PokerButton> {
+  bool pressed = false;
+
+  @override
   Widget build(BuildContext context) {
+    String label = widget.label;
+    VoidCallback? onPressed = widget.onPressed;
+    Color background = widget.background;
+    Color foreground = widget.foreground;
+    Gradient? gradient = widget.gradient;
+    Color? borderColor = widget.borderColor;
+    IconData? icon = widget.icon;
+    double height = widget.height;
+    double fontSize = widget.fontSize;
     BorderRadius radius = BorderRadius.circular(16);
     List<Widget> row = [];
     if (icon != null) {
@@ -96,28 +113,47 @@ class PokerButton extends StatelessWidget {
     ));
     Border? border;
     if (borderColor != null) {
-      border = Border.all(color: borderColor!, width: 1.5);
+      border = Border.all(color: borderColor, width: 1.5);
     }
-    return Opacity(
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 200),
       opacity: onPressed == null ? 0.45 : 1.0,
-      child: Material(
-        color: Colors.transparent,
-        child: Ink(
-          height: height,
-          decoration: BoxDecoration(
-            color: gradient == null ? background : null,
-            gradient: gradient,
-            borderRadius: radius,
-            border: border,
-          ),
-          child: InkWell(
-            borderRadius: radius,
-            onTap: onPressed,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: row,
+      child: AnimatedScale(
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        scale: pressed ? 0.95 : 1.0,
+        child: Material(
+          color: Colors.transparent,
+          child: Ink(
+            height: height,
+            decoration: BoxDecoration(
+              color: gradient == null ? background : null,
+              gradient: gradient,
+              borderRadius: radius,
+              border: border,
+            ),
+            child: InkWell(
+              borderRadius: radius,
+              onTap: onPressed,
+              onHighlightChanged: (bool value) {
+                setState(() {
+                  pressed = value;
+                });
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(scale: Tween<double>(begin: 0.9, end: 1).animate(animation), child: child),
+                  ),
+                  child: Row(
+                    key: ValueKey<String>(label),
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: row,
+                  ),
+                ),
               ),
             ),
           ),

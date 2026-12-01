@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../net/account.dart';
 import '../platform/bridge.dart';
 import '../storage.dart';
 import 'card_widget.dart';
 import 'create_table_screen.dart';
 import 'design.dart';
 import 'join_screen.dart';
+import 'motion.dart';
+import 'profile_art.dart';
+import 'profile_screen.dart';
 import 'settings_screen.dart';
 import 'table_screen.dart';
 import 'widgets.dart';
@@ -32,6 +36,8 @@ class _HomeScreenState extends State<HomeScreen> {
     settings = SavedSettings.load();
     telegram = readTelegram();
     nameController.text = settings.name;
+    currentAccount.addListener(onAccount);
+    loadAccount();
     // Открыли по ссылке-приглашению - сразу садимся за стол.
     WidgetsBinding.instance.addPostFrameCallback((Duration time) {
       openInvite();
@@ -40,8 +46,89 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    currentAccount.removeListener(onAccount);
     nameController.dispose();
     super.dispose();
+  }
+
+  void onAccount() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  // Аккаунт: фишки, звание. Гостю - только когда он ввёл имя.
+  Future<void> loadAccount() async {
+    if (!telegram.inTelegram && settings.name.trim().isEmpty) {
+      return;
+    }
+    await accountRequest('get');
+    checkLevelUp();
+  }
+
+  // Новое звание - поздравляем.
+  void checkLevelUp() {
+    AccountInfo? a = currentAccount.value;
+    if (a == null || !mounted) {
+      return;
+    }
+    int seen = int.tryParse(storageGet('poker_seen_level')) ?? 0;
+    storageSet('poker_seen_level', '${a.level}');
+    if (seen > 0 && a.level > seen) {
+      showLevelUp(a);
+    }
+  }
+
+  void showLevelUp(AccountInfo a) {
+    telegramHaptic('heavy');
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        PokerDesign d = designOf(dialogContext);
+        return AlertDialog(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Appear(
+                fromScale: 0.3,
+                durationMs: 700,
+                from: const Offset(0, 30),
+                child: RankBadge(level: a.level, size: 84),
+              ),
+              const SizedBox(height: 14),
+              Text('Новое звание!', style: TextStyle(color: d.textMuted, fontSize: 16)),
+              const SizedBox(height: 4),
+              Text(
+                rankTitle(a.level),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: d.text, fontSize: 26, fontWeight: FontWeight.w900),
+              ),
+              Text(
+                '${rankStyles[a.rank].name} ранг · уровень ${a.level}',
+                style: TextStyle(color: d.textMuted, fontSize: 14),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+              child: const Text('Ура!'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> openPage(Widget page) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (context) => page));
+    loadAccount();
+  }
+
+  void openProfile() {
+    openPage(const ProfileScreen());
   }
 
   void openInvite() {
@@ -57,9 +144,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (code.length != 4 || !checkName()) {
       return;
     }
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (context) => TableScreen(enter: {'type': 'join', 'code': code}),
-    ));
+    openPage(TableScreen(enter: {'type': 'join', 'code': code}));
   }
 
   // В Telegram имя берётся оттуда, а гость вводит его сам.
@@ -74,8 +159,12 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       return false;
     }
+    bool changed = settings.name != name;
     settings.name = name;
     settings.save();
+    if (changed || currentAccount.value == null) {
+      loadAccount();
+    }
     return true;
   }
 
@@ -83,18 +172,14 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!checkName()) {
       return;
     }
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (context) => const CreateTableScreen(),
-    ));
+    openPage(const CreateTableScreen());
   }
 
   void openJoin() {
     if (!checkName()) {
       return;
     }
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (context) => const JoinScreen(),
-    ));
+    openPage(const JoinScreen());
   }
 
   void openSettings() {
@@ -103,20 +188,61 @@ class _HomeScreenState extends State<HomeScreen> {
     ));
   }
 
+  // Карточка игрока: аватарка, имя, звание. Нажатие - профиль.
+  Widget buildAccountCard(PokerDesign d, AccountInfo a) {
+    return Appear(
+      child: GestureDetector(
+        onTap: openProfile,
+        child: Panel(
+          padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+          child: Row(
+            children: [
+              Hero(
+                tag: 'my-avatar',
+                child: AvatarView(spec: a.avatar, name: a.name, size: 60, frame: a.frame),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      a.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: d.text, fontSize: 19, fontWeight: FontWeight.w900),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        RankBadge(level: a.level, size: 16),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            '${rankTitle(a.level)} · ур. ${a.level}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: d.textMuted, fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    LevelProgress(account: a),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: d.textMuted, size: 28),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget buildWhoAmI(PokerDesign d) {
     if (telegram.inTelegram) {
-      String name = telegram.userName.isEmpty ? 'игрок' : telegram.userName;
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          PlayerAvatar(name: name, colorIndex: 0, size: 40),
-          const SizedBox(width: 12),
-          Text(
-            'Привет, $name!',
-            style: TextStyle(color: d.text, fontSize: 20, fontWeight: FontWeight.w700),
-          ),
-        ],
-      );
+      return const SizedBox.shrink();
     }
     return TextField(
       controller: nameController,
@@ -156,10 +282,16 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               Positioned.fill(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+                  padding: const EdgeInsets.fromLTRB(24, 54, 24, 24),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (currentAccount.value != null) ...[
+                        buildAccountCard(d, currentAccount.value!),
+                        const SizedBox(height: 10),
+                        Appear(delayMs: 80, child: BonusCard(account: currentAccount.value!, compact: true)),
+                        const SizedBox(height: 18),
+                      ],
                       Text(
                         '♠',
                         textAlign: TextAlign.center,
@@ -182,7 +314,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       const HeroCards(),
                       const SizedBox(height: 22),
                       buildWhoAmI(d),
-                      const SizedBox(height: 14),
+                      SizedBox(height: telegram.inTelegram ? 0 : 14),
                       AccentButton(label: 'Создать стол', onPressed: openCreate),
                       const SizedBox(height: 12),
                       SecondaryButton(label: 'Войти по коду', onPressed: openJoin),

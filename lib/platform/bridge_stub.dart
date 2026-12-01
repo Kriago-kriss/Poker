@@ -41,3 +41,8 @@ bool telegramOpenLink(String url) {
 void telegramSetBackButton(bool visible) {}
 
 void telegramOnBackButton(void Function() handler) {}
+
+// В тестах сервера нет.
+Future<String?> httpPostJson(String url, String body) async {
+  return null;
+}

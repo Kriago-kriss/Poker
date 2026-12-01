@@ -11,27 +11,12 @@ import 'package:poker_engine/table.dart' show maxSeats;
 import '../net/client.dart';
 import '../platform/bridge.dart';
 import 'card_widget.dart';
+import 'combos_sheet.dart';
 import 'design.dart';
+import 'motion.dart';
+import 'profile_art.dart';
 import 'settings_screen.dart';
 import 'widgets.dart';
-
-// 1480 -> "1 480"
-String formatChips(int value) {
-  String digits = value.abs().toString();
-  String result = '';
-  int count = 0;
-  for (int i = digits.length - 1; i >= 0; i--) {
-    result = digits[i] + result;
-    count++;
-    if (count % 3 == 0 && i > 0) {
-      result = ' $result';
-    }
-  }
-  if (value < 0) {
-    result = '-$result';
-  }
-  return result;
-}
 
 // Экран стола: до начала игры - «комната» с кодом приглашения, потом - сам стол.
 // Всё, что здесь показывается, приходит от сервера в state.
@@ -58,12 +43,27 @@ class _TableScreenState extends State<TableScreen> {
   bool connected = false;
   int connectAttempt = 0; // сколько раз уже не удалось подключиться
   bool leaving = false;
-  Timer? ticker;
 
   // Таймер хода.
   int turnDeadline = 0; // время на этом телефоне, когда ход закончится
   int turnTotalMs = 0;
   String turnKey = '';
+
+  // Вскрытие карт: до какого времени ждём, пока игроки сами откроют карты.
+  int revealDeadline = 0;
+  int revealTotalMs = 20000;
+
+  // Анимации: летящие фишки и смайлики над игроками.
+  final List<_Flight> flights = [];
+  int flightSeq = 0;
+  final Map<int, _Bubble> bubbles = {}; // номер смайлика -> пузырь
+  int lastEmoteSeen = 0;
+  // Где на экране сидят игроки и где банк (запоминаем при отрисовке стола).
+  final Map<String, Offset> seatPos = {};
+  Offset potPos = Offset.zero;
+  // С какой карты на столе начинаются только что открытые (для анимации).
+  int boardShownBefore = 0;
+  int boardHand = -1;
 
   // Панель повышения ставки.
   bool raiseOpen = false;
@@ -103,13 +103,6 @@ class _TableScreenState extends State<TableScreen> {
     } else {
       client.connect();
     }
-
-    // Каждые 250 мс перерисовываем полоску таймера хода.
-    ticker = Timer.periodic(const Duration(milliseconds: 250), (timer) {
-      if (mounted && turnDeadline > 0) {
-        setState(() {});
-      }
-    });
   }
 
   // Хозяин ли этот телефон (так говорит сервер).
@@ -119,9 +112,81 @@ class _TableScreenState extends State<TableScreen> {
 
   @override
   void dispose() {
-    ticker?.cancel();
     client.close();
     super.dispose();
+  }
+
+  // Фишки летят из одной точки в другую (ставки - в банк, банк - победителю).
+  void addFlight(Offset from, Offset to, {int delayMs = 0}) {
+    if (from == Offset.zero || to == Offset.zero) {
+      return;
+    }
+    int id = ++flightSeq;
+    flights.add(_Flight(id, from, to, delayMs));
+    Timer(Duration(milliseconds: delayMs + 900), () {
+      if (mounted) {
+        setState(() {
+          flights.removeWhere((f) => f.id == id);
+        });
+      }
+    });
+  }
+
+  // Что изменилось на столе - то и анимируем.
+  void animateChanges(Map<String, dynamic>? prev, Map<String, dynamic> s) {
+    if (prev == null || prev['handNumber'] != s['handNumber']) {
+      return;
+    }
+    Map<String, int> prevBets = {};
+    for (dynamic item in prev['players'] as List<dynamic>) {
+      Map<String, dynamic> p = item as Map<String, dynamic>;
+      prevBets[p['id'] as String] = (p['bet'] ?? 0) as int;
+    }
+    int collected = 0;
+    for (dynamic item in s['players'] as List<dynamic>) {
+      Map<String, dynamic> p = item as Map<String, dynamic>;
+      String id = p['id'] as String;
+      int before = prevBets[id] ?? 0;
+      // Ставки круга ушли в банк.
+      if (before > 0 && (p['bet'] as int) == 0) {
+        addFlight(seatPos[id] ?? Offset.zero, potPos);
+        collected++;
+      }
+    }
+    // Раздача закончилась - банк едет к победителям.
+    if (s['stage'] == 'handover' && prev['stage'] != 'handover') {
+      for (dynamic item in s['players'] as List<dynamic>) {
+        Map<String, dynamic> p = item as Map<String, dynamic>;
+        if (((p['won'] ?? 0) as int) > 0) {
+          String id = p['id'] as String;
+          addFlight(potPos, seatPos[id] ?? Offset.zero, delayMs: collected > 0 ? 450 : 0);
+          addFlight(potPos, seatPos[id] ?? Offset.zero, delayMs: collected > 0 ? 560 : 110);
+          if (id == s['you']) {
+            telegramHaptic('heavy');
+          }
+        }
+      }
+    }
+  }
+
+  // Новые смайлики от игроков.
+  void showEmotes(Map<String, dynamic> s) {
+    for (dynamic item in (s['emotes'] as List<dynamic>?) ?? const []) {
+      Map<String, dynamic> e = item as Map<String, dynamic>;
+      int n = e['n'] as int;
+      if (n <= lastEmoteSeen) {
+        continue;
+      }
+      lastEmoteSeen = n;
+      bubbles[n] = _Bubble(e['id'] as String, e['e'] as int);
+      Timer(const Duration(milliseconds: 3200), () {
+        if (mounted) {
+          setState(() {
+            bubbles.remove(n);
+          });
+        }
+      });
+    }
   }
 
   // ------------------------------------------------------------ события от сервера
@@ -148,8 +213,31 @@ class _TableScreenState extends State<TableScreen> {
     int now = DateTime.now().millisecondsSinceEpoch;
     int msLeft = s['turnMsLeft'] as int;
     String newTurnKey = '${s['handNumber']}:${s['stage']}:${s['turnSeat']}';
+    Map<String, dynamic>? prev = state;
+
+    // Надо открыть свои карты - напоминаем вибрацией.
+    Map<String, dynamic>? meNow = findMe(s);
+    if (s['stage'] == 'showdown' && meNow != null && meNow['mustReveal'] == true &&
+        !(prev != null && prev['stage'] == 'showdown')) {
+      telegramHaptic('medium');
+    }
 
     setState(() {
+      animateChanges(prev, s);
+      showEmotes(s);
+      // Сколько карт стола уже было видно - новые будем красиво переворачивать.
+      int hand = s['handNumber'] as int;
+      if (prev == null) {
+        boardShownBefore = (s['board'] as List<dynamic>).length;
+      } else if (hand != boardHand) {
+        boardShownBefore = 0;
+      } else {
+        boardShownBefore = (prev['board'] as List<dynamic>).length;
+      }
+      boardHand = hand;
+      int revealLeft = ((s['revealMsLeft'] ?? 0) as int);
+      revealDeadline = revealLeft > 0 ? now + revealLeft : 0;
+      revealTotalMs = ((s['revealSeconds'] ?? 20) as int) * 1000;
       state = s;
       actionsKey = newActionsKey;
       if (myNewTurn) {
@@ -363,6 +451,7 @@ class _TableScreenState extends State<TableScreen> {
       ));
     }
 
+    addTile(Icons.style_outlined, 'Комбинации', () => openCombos(s, me));
     addTile(Icons.palette_outlined, 'Оформление', openSettings);
     if ((s['log'] as List<dynamic>).isNotEmpty) {
       addTile(Icons.history, 'История раздач', showLog);
@@ -707,7 +796,9 @@ class _TableScreenState extends State<TableScreen> {
           decoration: BoxDecoration(color: d.ready, shape: BoxShape.circle),
         );
       }
-      rows.add(Container(
+      rows.add(Appear(
+        key: ValueKey<String>('lobby-${p['id']}'),
+        child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
@@ -716,19 +807,39 @@ class _TableScreenState extends State<TableScreen> {
         ),
         child: Row(
           children: [
-            PlayerAvatar(
+            AvatarView(
+              spec: (p['avatar'] ?? '').toString(),
               name: p['name'] as String,
-              colorIndex: p['seat'] as int,
-              size: 48,
-              imageUrl: (p['avatar'] ?? '').toString(),
+              size: 50,
+              frame: ((p['frame'] ?? '') as String).isEmpty ? 'none' : p['frame'] as String,
             ),
             const SizedBox(width: 14),
             Expanded(
-              child: Text(
-                isMe ? 'Вы' : p['name'] as String,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: d.text, fontSize: 20, fontWeight: FontWeight.w800),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isMe ? 'Вы' : p['name'] as String,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: d.text, fontSize: 20, fontWeight: FontWeight.w800),
+                  ),
+                  if (((p['level'] ?? 0) as int) > 0)
+                    Row(
+                      children: [
+                        RankBadge(level: p['level'] as int, size: 13),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            rankTitle(p['level'] as int),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: d.textMuted, fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
               ),
             ),
             statusIcon,
@@ -736,6 +847,7 @@ class _TableScreenState extends State<TableScreen> {
             Text(statusText, style: TextStyle(color: d.textMuted, fontSize: 15)),
           ],
         ),
+      ),
       ));
     }
 
@@ -840,12 +952,50 @@ class _TableScreenState extends State<TableScreen> {
 
   // ------------------------------------------------------------ игровой стол
 
+  bool isBettingStage(String stage) {
+    return stage == 'preflop' || stage == 'flop' || stage == 'turn' || stage == 'river';
+  }
+
+  // Какие карты подсветить: моя комбинация во время раздачи, комбинация победителя в конце.
+  Set<String> myCoreCards(Map<String, dynamic> s, Map<String, dynamic>? me) {
+    if (me == null || me['folded'] == true) {
+      return {};
+    }
+    List<dynamic> myCards = me['cards'] as List<dynamic>;
+    List<dynamic> board = s['board'] as List<dynamic>;
+    if (myCards.length != 2 || board.length < 3) {
+      return {};
+    }
+    List<PlayingCard> all = [
+      for (dynamic code in myCards) PlayingCard.fromCode(code as String),
+      for (dynamic code in board) PlayingCard.fromCode(code as String),
+    ];
+    HandValue v = evaluateBest(all);
+    return {for (PlayingCard c in v.core) c.code};
+  }
+
+  Set<String> winnerCoreCards(Map<String, dynamic> s) {
+    Set<String> result = {};
+    for (dynamic item in s['players'] as List<dynamic>) {
+      Map<String, dynamic> p = item as Map<String, dynamic>;
+      if (((p['won'] ?? 0) as int) > 0) {
+        for (dynamic code in (p['coreCards'] as List<dynamic>?) ?? const []) {
+          result.add(code as String);
+        }
+      }
+    }
+    return result;
+  }
+
+  Color myGlow(PokerDesign d) => d.goldFrame ? d.accentLight : d.accent;
+  static const Color winGlow = Color(0xFFFFD54F);
+
   Widget buildTable(Map<String, dynamic> s, Map<String, dynamic>? me, BoxConstraints constraints) {
     PokerDesign d = designOf(context);
     double w = constraints.maxWidth;
     double h = constraints.maxHeight;
     double seatW = min(100.0, w / 4.0);
-    double seatH = min(116.0, h / 3.4);
+    double seatH = min(122.0, h / 3.3);
     double cx = w / 2;
     double cy = h / 2;
     double rx = max(40.0, w / 2 - seatW / 2 - 2);
@@ -870,6 +1020,17 @@ class _TableScreenState extends State<TableScreen> {
       ordered = rotated;
     }
 
+    String stage = s['stage'] as String;
+    Set<String> highlightBoard = {};
+    Color boardGlow = myGlow(d);
+    if (stage == 'handover') {
+      highlightBoard = winnerCoreCards(s);
+      boardGlow = winGlow;
+    } else if (isBettingStage(stage) || stage == 'showdown') {
+      highlightBoard = myCoreCards(s, me);
+    }
+
+    potPos = Offset(cx, cy * 0.92 - 26);
     List<Widget> children = [];
     // Стол: бортик и сукно.
     children.add(Positioned(
@@ -883,7 +1044,7 @@ class _TableScreenState extends State<TableScreen> {
     children.add(Positioned.fill(
       child: Align(
         alignment: const Alignment(0, -0.08),
-        child: buildCenter(s, w, seatW),
+        child: buildCenter(s, w, seatW, highlightBoard, boardGlow),
       ),
     ));
     // Соперники по эллипсу. Место внизу - моё.
@@ -893,18 +1054,21 @@ class _TableScreenState extends State<TableScreen> {
       double angle = pi / 2 + k * 2 * pi / n;
       double x = cx + rx * cos(angle);
       double y = cy + ry * sin(angle);
+      Map<String, dynamic> p = ordered[k];
+      seatPos[p['id'] as String] = Offset(x, y);
       children.add(Positioned(
         left: x - seatW / 2,
         top: y - seatH / 2,
         width: seatW,
         height: seatH,
-        child: buildSeat(s, ordered[k]),
+        child: buildSeat(s, p, Offset(cx - x, cy - y)),
       ));
     }
     // Я внизу: крупные карты и плашка «Вы».
     if (me != null) {
       double cardW = min(58.0, h * 0.14);
-      double heroW = 124;
+      double heroW = 132;
+      seatPos[me['id'] as String] = Offset(cx, h - 46);
       children.add(Positioned(
         left: cx - heroW / 2,
         width: heroW,
@@ -912,10 +1076,123 @@ class _TableScreenState extends State<TableScreen> {
         child: buildHero(s, me, cardW),
       ));
     }
-    return Stack(children: children);
+    // Кнопки по углам: смайлики и подсказка по комбинациям.
+    if (me != null) {
+      children.add(Positioned(
+        left: 8,
+        bottom: 6,
+        child: roundButton(
+          d,
+          tooltip: 'Смайлики',
+          onTap: showEmotePicker,
+          child: const Smiley(index: 0, size: 28),
+        ),
+      ));
+    }
+    children.add(Positioned(
+      right: 8,
+      bottom: 6,
+      child: roundButton(
+        d,
+        tooltip: 'Комбинации',
+        onTap: () => openCombos(s, me),
+        child: Text('?', style: TextStyle(color: d.text, fontSize: 22, fontWeight: FontWeight.w900)),
+      ),
+    ));
+    // Смайлики над игроками.
+    for (MapEntry<int, _Bubble> entry in bubbles.entries) {
+      Offset? at = seatPos[entry.value.playerId];
+      if (at == null) {
+        continue;
+      }
+      bool mine = entry.value.playerId == s['you'];
+      double top = mine ? at.dy - 150 : at.dy - seatH / 2 - 26;
+      children.add(Positioned(
+        key: ValueKey<int>(entry.key),
+        left: at.dx - 26,
+        top: max(0.0, top),
+        child: IgnorePointer(child: _EmoteBubble(index: entry.value.emote)),
+      ));
+    }
+    // Летящие фишки - поверх всего.
+    for (_Flight f in flights) {
+      children.add(_ChipFlight(key: ValueKey<int>(f.id), flight: f));
+    }
+    return Stack(clipBehavior: Clip.none, children: children);
   }
 
-  Widget buildCenter(Map<String, dynamic> s, double w, double seatW) {
+  Widget roundButton(PokerDesign d, {required String tooltip, required VoidCallback onTap, required Widget child}) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: d.goldFrame ? const Color(0xCC0E271B) : const Color(0xCC1C1C20),
+        shape: CircleBorder(side: BorderSide(color: d.goldFrame ? d.accent2 : d.surfaceBorder, width: 1.2)),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(width: 44, height: 44, child: Center(child: child)),
+        ),
+      ),
+    );
+  }
+
+  void openCombos(Map<String, dynamic> s, Map<String, dynamic>? me) {
+    int category = -1;
+    bool royal = false;
+    if (me != null) {
+      List<dynamic> myCards = me['cards'] as List<dynamic>;
+      List<dynamic> board = s['board'] as List<dynamic>;
+      if (myCards.length == 2 && board.length >= 3) {
+        HandValue v = evaluateBest([
+          for (dynamic code in myCards) PlayingCard.fromCode(code as String),
+          for (dynamic code in board) PlayingCard.fromCode(code as String),
+        ]);
+        category = v.category;
+        royal = v.category == 8 && v.name == 'Роял-флеш';
+      } else if (myCards.length == 2) {
+        PlayingCard a = PlayingCard.fromCode(myCards[0] as String);
+        PlayingCard b = PlayingCard.fromCode(myCards[1] as String);
+        category = a.rank == b.rank ? 1 : 0;
+      }
+    }
+    showCombosSheet(context, category: category, royal: royal);
+  }
+
+  void showEmotePicker() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Wrap(
+              spacing: 14,
+              runSpacing: 14,
+              alignment: WrapAlignment.center,
+              children: [
+                for (int i = 0; i < smileyCount; i++)
+                  Appear(
+                    delayMs: 25 * i,
+                    fromScale: 0.5,
+                    child: GestureDetector(
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        send({'type': 'emote', 'e': i});
+                        telegramHaptic('light');
+                      },
+                      child: Smiley(index: i, size: 56),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget buildCenter(Map<String, dynamic> s, double w, double seatW, Set<String> highlight, Color glow) {
     PokerDesign d = designOf(context);
     String stage = s['stage'] as String;
     List<dynamic> board = s['board'] as List<dynamic>;
@@ -944,8 +1221,10 @@ class _TableScreenState extends State<TableScreen> {
             children: [
               const ChipStack(width: 16, count: 2),
               const SizedBox(width: 6),
-              Text(
-                'Банк ${formatChips(s['potTotal'] as int)}',
+              Text('Банк ', style: TextStyle(color: d.text, fontSize: 17, fontWeight: FontWeight.w800)),
+              CountUp(
+                value: s['potTotal'] as int,
+                format: formatChips,
                 style: TextStyle(color: d.text, fontSize: 17, fontWeight: FontWeight.w800),
               ),
             ],
@@ -959,26 +1238,67 @@ class _TableScreenState extends State<TableScreen> {
           cards.add(const SizedBox(width: 5));
         }
         if (i < board.length) {
-          cards.add(CardFace(code: board[i] as String, width: cardW));
+          String code = board[i] as String;
+          int order = max(0, i - boardShownBefore);
+          cards.add(FlipCard(
+            key: ValueKey<String>('board-${s['handNumber']}-$code'),
+            code: code,
+            width: cardW,
+            flipIn: i >= boardShownBefore,
+            delayMs: order * 140,
+            highlight: highlight.contains(code) ? glow : null,
+            dimmed: stage == 'handover' && highlight.isNotEmpty && !highlight.contains(code),
+          ));
         } else {
           cards.add(CardSlot(width: cardW));
         }
       }
       column.add(Row(mainAxisSize: MainAxisSize.min, children: cards));
+      if (stage == 'showdown') {
+        column.add(const SizedBox(height: 8));
+        column.add(Appear(
+          key: ValueKey<String>('showdown-${s['handNumber']}'),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(color: const Color(0xCC000000), borderRadius: BorderRadius.circular(12)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.visibility_rounded, color: myGlow(d), size: 16),
+                const SizedBox(width: 6),
+                EveryFrame(builder: (context) {
+                  int left = max(0, revealDeadline - DateTime.now().millisecondsSinceEpoch);
+                  return Text(
+                    'Вскрытие карт · ${(left / 1000).ceil()} с',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: d.text),
+                  );
+                }),
+              ],
+            ),
+          ),
+        ));
+      }
       if (stage == 'handover') {
         column.add(const SizedBox(height: 8));
-        for (dynamic line in s['results'] as List<dynamic>) {
-          column.add(Container(
-            margin: const EdgeInsets.only(top: 3),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-            decoration: BoxDecoration(
-              color: const Color(0xCC000000),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Text(
-              line.toString(),
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: d.goldFrame ? d.accentLight : d.accent),
+        List<dynamic> results = s['results'] as List<dynamic>;
+        for (int i = 0; i < results.length; i++) {
+          column.add(Appear(
+            key: ValueKey<String>('result-${s['handNumber']}-$i'),
+            delayMs: 500 + i * 120,
+            fromScale: 0.7,
+            child: Container(
+              margin: const EdgeInsets.only(top: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xCC000000),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: winGlow.withAlpha(120)),
+              ),
+              child: Text(
+                results[i].toString(),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: d.goldFrame ? d.accentLight : d.accent),
+              ),
             ),
           ));
         }
@@ -1002,10 +1322,16 @@ class _TableScreenState extends State<TableScreen> {
   // Подпись под игроком: олл-ин, выигрыш, фолд и т.д.
   String seatTag(Map<String, dynamic> s, Map<String, dynamic> p) {
     String stage = s['stage'] as String;
-    bool betting = stage == 'preflop' || stage == 'flop' || stage == 'turn' || stage == 'river';
+    bool betting = isBettingStage(stage);
     int won = p['won'] as int;
     if (stage == 'handover' && won > 0) {
       return '+${formatChips(won)}';
+    }
+    if (stage == 'showdown' && p['mustReveal'] == true) {
+      return 'открывает…';
+    }
+    if ((stage == 'showdown' || stage == 'handover') && p['revealed'] == true && (p['handName'] ?? '') != '') {
+      return p['handName'] as String;
     }
     if (p['connected'] != true) {
       return 'не в сети';
@@ -1013,7 +1339,7 @@ class _TableScreenState extends State<TableScreen> {
     if (p['sittingOut'] == true) {
       return 'отошёл';
     }
-    if ((p['stack'] as int) == 0 && !(p['inHand'] == true && betting)) {
+    if ((p['stack'] as int) == 0 && !(p['inHand'] == true && (betting || stage == 'showdown'))) {
       return 'без фишек';
     }
     if (p['allIn'] == true) {
@@ -1036,26 +1362,46 @@ class _TableScreenState extends State<TableScreen> {
     } else if (tag.startsWith('+')) {
       background = d.accent;
       color = d.onAccent;
+    } else if (tag == 'открывает…') {
+      background = const Color(0xCC4A3A00);
+      color = winGlow;
     }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(8)),
-      child: Text(tag, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color)),
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 250),
+      transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: FadeTransition(opacity: animation, child: child)),
+      child: Container(
+        key: ValueKey<String>(tag),
+        constraints: const BoxConstraints(maxWidth: 110),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+        decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(8)),
+        child: Text(
+          tag,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color),
+        ),
+      ),
     );
   }
 
   Widget betWidget(int bet) {
     PokerDesign d = designOf(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const ChipStack(width: 16, count: 2),
-        const SizedBox(width: 3),
-        Text(
-          formatChips(bet),
-          style: TextStyle(color: d.text, fontSize: 12, fontWeight: FontWeight.w800),
-        ),
-      ],
+    return Appear(
+      key: ValueKey<int>(bet),
+      from: Offset.zero,
+      fromScale: 0.6,
+      durationMs: 260,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const ChipStack(width: 16, count: 2),
+          const SizedBox(width: 3),
+          Text(
+            formatChips(bet),
+            style: TextStyle(color: d.text, fontSize: 12, fontWeight: FontWeight.w800),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1077,41 +1423,97 @@ class _TableScreenState extends State<TableScreen> {
     );
   }
 
-  Widget buildSeat(Map<String, dynamic> s, Map<String, dynamic> p) {
+  // Аватарка игрока с рамкой; у того, чей ход, - кольцо таймера.
+  Widget seatAvatar(Map<String, dynamic> p, double size, bool isTurn) {
+    PokerDesign d = designOf(context);
+    String spec = (p['avatar'] ?? '').toString();
+    Widget avatar = AvatarView(
+      spec: spec,
+      name: p['name'] as String,
+      size: size,
+      frame: (p['frame'] ?? 'none').toString().isEmpty ? 'none' : (p['frame'] ?? 'none').toString(),
+    );
+    if (!isTurn) {
+      return avatar;
+    }
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: Pulse(
+              periodMs: 1400,
+              builder: (context, t) => Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: [BoxShadow(color: myGlow(d).withAlpha((90 + 90 * t).round()), blurRadius: 8 + 10 * t, spreadRadius: 1 + 2 * t)],
+                ),
+              ),
+            ),
+          ),
+          avatar,
+          if (turnDeadline > 0)
+            Positioned.fill(
+              child: EveryFrame(
+                builder: (context) => CustomPaint(painter: _TimerRingPainter(turnFraction(), myGlow(d))),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget buildSeat(Map<String, dynamic> s, Map<String, dynamic> p, Offset towardCenter) {
     PokerDesign d = designOf(context);
     String stage = s['stage'] as String;
-    bool betting = stage == 'preflop' || stage == 'flop' || stage == 'turn' || stage == 'river';
-    bool isTurn = betting && s['turnSeat'] == p['seat'];
+    bool betting = isBettingStage(stage);
+    bool isTurn = betting && s['turnSeat'] == p['seat'] && s['runout'] != true;
     bool isDealer = s['dealerSeat'] == p['seat'] && (s['handNumber'] as int) > 0;
     bool folded = p['folded'] == true;
     bool away = p['connected'] != true || p['sittingOut'] == true;
     List<dynamic> cards = p['cards'] as List<dynamic>;
     bool hasCards = p['hasCards'] == true;
     int bet = p['bet'] as int;
-    const double avatar = 42;
+    int level = ((p['level'] ?? 0) as int);
+    const double avatar = 46;
+    bool winner = stage == 'handover' && ((p['won'] ?? 0) as int) > 0;
+    Set<String> core = {for (dynamic c in (p['coreCards'] as List<dynamic>?) ?? const []) c as String};
 
-    Widget pill = Container(
-      constraints: const BoxConstraints(minWidth: 84, maxWidth: 100),
-      padding: const EdgeInsets.fromLTRB(10, avatar * 0.34 + 2, 10, 4),
+    Widget pill = AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      constraints: const BoxConstraints(minWidth: 84, maxWidth: 104),
+      padding: const EdgeInsets.fromLTRB(8, avatar * 0.34 + 2, 8, 4),
       decoration: BoxDecoration(
         color: d.goldFrame ? const Color(0xEE0E271B) : const Color(0xEE1C1C20),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isTurn ? d.accent : (d.goldFrame ? d.accent2 : d.surfaceBorder),
-          width: isTurn ? 2.5 : 1.2,
+          color: winner ? winGlow : (isTurn ? myGlow(d) : (d.goldFrame ? d.accent2 : d.surfaceBorder)),
+          width: isTurn || winner ? 2.5 : 1.2,
         ),
+        boxShadow: winner ? [BoxShadow(color: winGlow.withAlpha(120), blurRadius: 14)] : const [],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            p['name'] as String,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: d.text, fontSize: 13, fontWeight: FontWeight.w800),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (level > 0) ...[RankBadge(level: level, size: 11), const SizedBox(width: 3)],
+              Flexible(
+                child: Text(
+                  p['name'] as String,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: d.text, fontSize: 13, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
           ),
-          Text(
-            formatChips(p['stack'] as int),
+          CountUp(
+            value: p['stack'] as int,
+            format: formatChips,
             style: TextStyle(color: d.text, fontSize: 13, fontWeight: FontWeight.w700),
           ),
         ],
@@ -1123,28 +1525,34 @@ class _TableScreenState extends State<TableScreen> {
       alignment: Alignment.topCenter,
       children: [
         Padding(padding: const EdgeInsets.only(top: avatar * 0.66), child: pill),
-        PlayerAvatar(
-          name: p['name'] as String,
-          colorIndex: p['seat'] as int,
-          size: avatar,
-          highlighted: isTurn,
-          imageUrl: (p['avatar'] ?? '').toString(),
-        ),
+        seatAvatar(p, avatar, isTurn),
         if (isDealer) Positioned(right: -4, top: avatar * 0.5, child: dealerBadge()),
       ],
     );
 
-    // Карты (рубашкой вверх или открытые на вскрытии) и ставка.
+    // Карты: рубашкой вверх, а при вскрытии - переворачиваются. Ставка рядом.
     List<Widget> under = [];
     const double cardW = 22;
-    if (cards.isNotEmpty && stage != 'waiting') {
-      under.add(CardFace(code: cards[0] as String, width: cardW, dimmed: folded));
-      under.add(const SizedBox(width: 2));
-      under.add(CardFace(code: cards[1] as String, width: cardW, dimmed: folded));
-    } else if (hasCards) {
-      under.add(const CardBack(width: cardW));
-      under.add(const SizedBox(width: 2));
-      under.add(const CardBack(width: cardW));
+    if ((hasCards || cards.isNotEmpty) && stage != 'waiting') {
+      for (int i = 0; i < 2; i++) {
+        String? code = i < cards.length ? cards[i] as String : null;
+        if (i > 0) {
+          under.add(const SizedBox(width: 2));
+        }
+        under.add(Appear(
+          key: ValueKey<String>('deal-${s['handNumber']}-${p['id']}-$i'),
+          delayMs: 80 + i * 90,
+          durationMs: 420,
+          from: towardCenter * 0.85,
+          fromScale: 0.5,
+          child: FlipCard(
+            code: code,
+            width: cardW,
+            dimmed: folded,
+            highlight: code != null && core.contains(code) ? (winner ? winGlow : myGlow(d)) : null,
+          ),
+        ));
+      }
     }
     if (bet > 0) {
       if (under.isNotEmpty) {
@@ -1161,23 +1569,13 @@ class _TableScreenState extends State<TableScreen> {
     String tag = seatTag(s, p);
     if (tag.isNotEmpty) {
       column.add(const SizedBox(height: 3));
-      column.add(tagWidget(tag));
-    }
-    if (isTurn && turnDeadline > 0) {
-      column.add(const SizedBox(height: 3));
-      column.add(SizedBox(
-        width: 80,
-        child: LinearProgressIndicator(
-          value: turnFraction(),
-          minHeight: 4,
-          borderRadius: BorderRadius.circular(2),
-          color: d.accent,
-          backgroundColor: const Color(0x33FFFFFF),
-        ),
-      ));
+      column.add(p['mustReveal'] == true
+          ? Pulse(builder: (context, t) => Opacity(opacity: 0.55 + 0.45 * t, child: tagWidget(tag)))
+          : tagWidget(tag));
     }
 
-    return Opacity(
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 350),
       opacity: (folded || away) && !isTurn ? 0.5 : 1.0,
       child: FittedBox(
         fit: BoxFit.scaleDown,
@@ -1190,15 +1588,24 @@ class _TableScreenState extends State<TableScreen> {
   Widget buildHero(Map<String, dynamic> s, Map<String, dynamic> me, double cardW) {
     PokerDesign d = designOf(context);
     String stage = s['stage'] as String;
-    bool betting = stage == 'preflop' || stage == 'flop' || stage == 'turn' || stage == 'river';
-    bool isTurn = betting && s['turnSeat'] == me['seat'];
+    bool betting = isBettingStage(stage);
+    bool isTurn = betting && s['turnSeat'] == me['seat'] && s['runout'] != true;
     bool isDealer = s['dealerSeat'] == me['seat'] && (s['handNumber'] as int) > 0;
     List<dynamic> myCards = me['cards'] as List<dynamic>;
     bool dim = me['folded'] == true;
     int bet = me['bet'] as int;
+    int level = ((me['level'] ?? 0) as int);
+    bool winner = stage == 'handover' && ((me['won'] ?? 0) as int) > 0;
+    Set<String> core = winner
+        ? {for (dynamic c in (me['coreCards'] as List<dynamic>?) ?? const []) c as String}
+        : (stage == 'handover' ? <String>{} : myCoreCards(s, me));
+    Color glow = winner ? winGlow : myGlow(d);
 
     List<Widget> column = [];
     String tag = seatTag(s, me);
+    if (tag == 'открывает…') {
+      tag = '';
+    }
     if (bet > 0 || tag.isNotEmpty) {
       List<Widget> row = [];
       if (bet > 0) {
@@ -1216,46 +1623,64 @@ class _TableScreenState extends State<TableScreen> {
 
     double cardsWidth = cardW * 1.72;
     if (myCards.length == 2 && stage != 'waiting') {
+      Widget card(int i, double angle) {
+        String code = myCards[i] as String;
+        return Appear(
+          key: ValueKey<String>('my-deal-${s['handNumber']}-$i'),
+          delayMs: 60 + i * 110,
+          durationMs: 450,
+          from: const Offset(0, -160),
+          fromScale: 0.4,
+          child: Transform.rotate(
+            angle: angle,
+            child: FlipCard(
+              key: ValueKey<String>('my-card-${s['handNumber']}-$i'),
+              code: code,
+              width: cardW,
+              dimmed: dim,
+              flipIn: true,
+              delayMs: 420 + i * 120,
+              highlight: core.contains(code) ? glow : null,
+            ),
+          ),
+        );
+      }
+
       column.add(SizedBox(
         width: cardsWidth,
         height: cardW * 1.45,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            Positioned(
-              left: 0,
-              top: 2,
-              child: Transform.rotate(
-                angle: -0.12,
-                child: CardFace(code: myCards[0] as String, width: cardW, dimmed: dim),
-              ),
-            ),
-            Positioned(
-              left: cardW * 0.72,
-              top: 0,
-              child: Transform.rotate(
-                angle: 0.1,
-                child: CardFace(code: myCards[1] as String, width: cardW, dimmed: dim),
-              ),
-            ),
+            Positioned(left: 0, top: 2, child: card(0, -0.12)),
+            Positioned(left: cardW * 0.72, top: 0, child: card(1, 0.1)),
           ],
         ),
       ));
     }
 
-    Widget pill = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+    Widget pill = AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
       decoration: BoxDecoration(
         color: d.goldFrame ? const Color(0xF00E271B) : const Color(0xF01C1C20),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: d.accent, width: isTurn ? 3.5 : 2),
+        border: Border.all(color: winner ? winGlow : myGlow(d), width: isTurn || winner ? 3.5 : 2),
+        boxShadow: isTurn || winner ? [BoxShadow(color: glow.withAlpha(110), blurRadius: 14)] : const [],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('Вы', style: TextStyle(color: d.text, fontSize: 15, fontWeight: FontWeight.w800)),
-          Text(
-            formatChips(me['stack'] as int),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (level > 0) ...[RankBadge(level: level, size: 12), const SizedBox(width: 4)],
+              Text('Вы', style: TextStyle(color: d.text, fontSize: 15, fontWeight: FontWeight.w800)),
+            ],
+          ),
+          CountUp(
+            value: me['stack'] as int,
+            format: formatChips,
             style: TextStyle(color: d.text, fontSize: 15, fontWeight: FontWeight.w800),
           ),
         ],
@@ -1305,23 +1730,49 @@ class _TableScreenState extends State<TableScreen> {
     }
     Map<String, dynamic>? actions = s['actions'] as Map<String, dynamic>?;
     String handName = '';
-    if (s['stage'] != 'waiting') {
+    if (s['stage'] != 'waiting' && me['folded'] != true) {
       handName = myHandName(s, me);
     }
     List<Widget> column = [];
-    if (handName.isNotEmpty) {
-      column.add(Text(
-        handName,
-        textAlign: TextAlign.center,
-        style: TextStyle(color: d.goldFrame ? d.accentLight : d.accent2, fontSize: 15, fontWeight: FontWeight.w800),
-      ));
-      column.add(const SizedBox(height: 6));
-    }
-    if (actions != null) {
-      column.add(buildActions(s, actions));
+    column.add(AnimatedSwitcher(
+      duration: const Duration(milliseconds: 250),
+      child: handName.isEmpty
+          ? const SizedBox(key: ValueKey<String>('no-hand'), height: 0)
+          : Padding(
+              key: ValueKey<String>(handName),
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                handName,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: d.goldFrame ? d.accentLight : d.accent2, fontSize: 15, fontWeight: FontWeight.w800),
+              ),
+            ),
+    ));
+    Widget panel;
+    String panelKey;
+    if (s['stage'] == 'showdown' && me['mustReveal'] == true) {
+      panel = buildReveal(s);
+      panelKey = 'reveal';
+    } else if (actions != null) {
+      panel = buildActions(s, actions);
+      panelKey = 'actions-${raiseOpen ? 'raise' : 'main'}';
     } else {
-      column.add(buildIdle(s, me));
+      panel = buildIdle(s, me);
+      panelKey = 'idle';
     }
+    column.add(AnimatedSwitcher(
+      duration: const Duration(milliseconds: 280),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween<Offset>(begin: const Offset(0, 0.25), end: Offset.zero).animate(animation),
+          child: child,
+        ),
+      ),
+      child: KeyedSubtree(key: ValueKey<String>(panelKey), child: panel),
+    ));
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
       child: Column(
@@ -1329,6 +1780,45 @@ class _TableScreenState extends State<TableScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: column,
       ),
+    );
+  }
+
+  // Вскрытие: открыть свои карты (иначе откроются сами через 20 секунд).
+  Widget buildReveal(Map<String, dynamic> s) {
+    PokerDesign d = designOf(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        EveryFrame(builder: (context) {
+          int left = max(0, revealDeadline - DateTime.now().millisecondsSinceEpoch);
+          return LinearProgressIndicator(
+            value: revealTotalMs > 0 ? (left / revealTotalMs).clamp(0.0, 1.0) : 0,
+            minHeight: 5,
+            borderRadius: BorderRadius.circular(3),
+            color: winGlow,
+            backgroundColor: const Color(0x33FFFFFF),
+          );
+        }),
+        const SizedBox(height: 10),
+        Pulse(
+          builder: (context, t) => Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: [BoxShadow(color: myGlow(d).withAlpha((70 + 90 * t).round()), blurRadius: 10 + 10 * t)],
+            ),
+            child: AccentButton(
+              label: 'Открыть карты',
+              icon: Icons.visibility_rounded,
+              height: 58,
+              fontSize: 20,
+              onPressed: () {
+                telegramHaptic('medium');
+                send({'type': 'reveal'});
+              },
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1344,12 +1834,14 @@ class _TableScreenState extends State<TableScreen> {
 
     List<Widget> column = [];
     if (turnDeadline > 0) {
-      column.add(LinearProgressIndicator(
-        value: turnFraction(),
-        minHeight: 5,
-        borderRadius: BorderRadius.circular(3),
-        color: d.accent,
-        backgroundColor: const Color(0x33FFFFFF),
+      column.add(EveryFrame(
+        builder: (context) => LinearProgressIndicator(
+          value: turnFraction(),
+          minHeight: 5,
+          borderRadius: BorderRadius.circular(3),
+          color: turnFraction() < 0.25 ? const Color(0xFFFF6B6B) : d.accent,
+          backgroundColor: const Color(0x33FFFFFF),
+        ),
       ));
       column.add(const SizedBox(height: 10));
     }
@@ -1544,7 +2036,7 @@ class _TableScreenState extends State<TableScreen> {
   Widget buildIdle(Map<String, dynamic> s, Map<String, dynamic> me) {
     PokerDesign d = designOf(context);
     String stage = s['stage'] as String;
-    bool betting = stage == 'preflop' || stage == 'flop' || stage == 'turn' || stage == 'river';
+    bool betting = isBettingStage(stage) || stage == 'showdown';
     bool inHand = me['inHand'] == true;
     int stack = me['stack'] as int;
     String status;
@@ -1572,6 +2064,8 @@ class _TableScreenState extends State<TableScreen> {
       );
     } else if (stage == 'waiting') {
       status = 'Ждём игроков…';
+    } else if (stage == 'showdown') {
+      status = inHand && me['folded'] != true ? 'Карты открыты — ждём остальных…' : 'Вскрытие карт…';
     } else if (stage == 'handover') {
       status = s['paused'] == true ? 'Пауза' : 'Следующая раздача скоро…';
     } else if (!inHand) {
@@ -1661,5 +2155,163 @@ class TablePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant TablePainter oldDelegate) {
     return oldDelegate.d.id != d.id;
+  }
+}
+
+// ------------------------------------------------------------ анимации стола
+
+class _Flight {
+  final int id;
+  final Offset from;
+  final Offset to;
+  final int delayMs;
+
+  _Flight(this.id, this.from, this.to, this.delayMs);
+}
+
+class _Bubble {
+  final String playerId;
+  final int emote;
+
+  _Bubble(this.playerId, this.emote);
+}
+
+// Фишки летят по дуге: ставки - в банк, банк - победителю.
+class _ChipFlight extends StatefulWidget {
+  final _Flight flight;
+
+  const _ChipFlight({super.key, required this.flight});
+
+  @override
+  State<_ChipFlight> createState() => _ChipFlightState();
+}
+
+class _ChipFlightState extends State<_ChipFlight> with SingleTickerProviderStateMixin {
+  late final AnimationController controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 620),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(Duration(milliseconds: widget.flight.delayMs), () {
+      if (mounted) {
+        controller.forward();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, child) {
+        double t = Curves.easeInOutCubic.transform(controller.value);
+        Offset p = Offset.lerp(widget.flight.from, widget.flight.to, t)!;
+        p = p.translate(0, -36 * sin(pi * t));
+        double opacity = controller.value == 0 ? 0 : (t > 0.85 ? (1 - t) / 0.15 : 1);
+        return Positioned(
+          left: p.dx - 11,
+          top: p.dy - 11,
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: opacity.clamp(0.0, 1.0),
+              child: Transform.scale(scale: 1 + 0.25 * sin(pi * t), child: child),
+            ),
+          ),
+        );
+      },
+      child: const ChipStack(width: 22, count: 3),
+    );
+  }
+}
+
+// Смайлик над игроком: выпрыгивает, покачивается и исчезает.
+class _EmoteBubble extends StatefulWidget {
+  final int index;
+
+  const _EmoteBubble({required this.index});
+
+  @override
+  State<_EmoteBubble> createState() => _EmoteBubbleState();
+}
+
+class _EmoteBubbleState extends State<_EmoteBubble> with SingleTickerProviderStateMixin {
+  late final AnimationController controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 3000),
+  )..forward();
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, child) {
+        double v = controller.value;
+        double pop = Curves.elasticOut.transform((v / 0.25).clamp(0.0, 1.0));
+        double fade = v > 0.82 ? 1 - (v - 0.82) / 0.18 : 1;
+        double wobble = sin(v * 18) * 0.08 * (1 - v);
+        return Opacity(
+          opacity: fade.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, -18 * v),
+            child: Transform.rotate(angle: wobble, child: Transform.scale(scale: 0.3 + 0.7 * pop, child: child)),
+          ),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: const BoxDecoration(
+          color: Color(0xEEFFFFFF),
+          shape: BoxShape.circle,
+          boxShadow: [BoxShadow(color: Color(0x66000000), blurRadius: 8, offset: Offset(0, 3))],
+        ),
+        child: Smiley(index: widget.index, size: 44),
+      ),
+    );
+  }
+}
+
+// Кольцо таймера хода вокруг аватарки.
+class _TimerRingPainter extends CustomPainter {
+  final double fraction;
+  final Color color;
+
+  _TimerRingPainter(this.fraction, this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    double stroke = 3.5;
+    Rect rect = (Offset.zero & size).deflate(-stroke / 2 - 1);
+    Color c = fraction < 0.25 ? const Color(0xFFFF6B6B) : color;
+    canvas.drawArc(
+      rect,
+      -pi / 2,
+      2 * pi * fraction,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round
+        ..color = c,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TimerRingPainter oldDelegate) {
+    return oldDelegate.fraction != fraction || oldDelegate.color != color;
   }
 }

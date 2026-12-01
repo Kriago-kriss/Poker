@@ -5,9 +5,25 @@ import 'cards.dart';
 class HandValue {
   final int score;
   final String name;
+  final int category; // 0 старшая карта ... 8 стрит-флеш
+  final List<PlayingCard> cards; // лучшие 5 карт
+  final List<PlayingCard> core; // карты самой комбинации (их подсвечиваем)
 
-  const HandValue(this.score, this.name);
+  const HandValue(this.score, this.name, {this.category = -1, this.cards = const [], this.core = const []});
 }
+
+// Названия комбинаций от старшей к младшей (индекс = 8 - категория).
+const List<String> categoryNames = [
+  'Старшая карта',
+  'Пара',
+  'Две пары',
+  'Тройка',
+  'Стрит',
+  'Флеш',
+  'Фулл-хаус',
+  'Каре',
+  'Стрит-флеш',
+];
 
 // Названия рангов в разных падежах для красивых подписей.
 // Индекс в списке = ранг карты.
@@ -153,5 +169,17 @@ HandValue evaluateFive(List<PlayingCard> five) {
     }
     score = score * 16 + kicker;
   }
-  return HandValue(score, name);
+
+  // Карты самой комбинации: для пары - две карты пары, для стрита - все пять и т.д.
+  List<PlayingCard> core;
+  if (category == 8 || category == 6 || category == 5 || category == 4) {
+    core = List<PlayingCard>.of(five);
+  } else if (category == 7 || category == 3 || category == 1) {
+    core = five.where((card) => card.rank == groups[0]).toList();
+  } else if (category == 2) {
+    core = five.where((card) => card.rank == groups[0] || card.rank == groups[1]).toList();
+  } else {
+    core = five.where((card) => card.rank == ranks[0]).take(1).toList();
+  }
+  return HandValue(score, name, category: category, cards: List<PlayingCard>.of(five), core: core);
 }

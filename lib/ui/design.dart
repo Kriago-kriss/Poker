@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
+
 // Оформление приложения. Есть два дизайна: «Неон» и «Классика».
 // Все цвета и шрифты берутся отсюда, поэтому дизайн меняется сразу во всём приложении.
 class PokerDesign extends ThemeExtension<PokerDesign> {
@@ -23,8 +25,10 @@ class PokerDesign extends ThemeExtension<PokerDesign> {
   final Color rimInner;
 
   final Color cardFace;
-  final Color cardRed;
-  final Color cardBlack;
+  final Color cardRed; // червы
+  final Color cardBlack; // пики
+  final Color cardBlue; // бубны (колода в 4 цвета)
+  final Color cardGreen; // трефы
   final Color cardBack;
   final Color cardBackLine;
 
@@ -63,6 +67,8 @@ class PokerDesign extends ThemeExtension<PokerDesign> {
     required this.cardFace,
     required this.cardRed,
     required this.cardBlack,
+    required this.cardBlue,
+    required this.cardGreen,
     required this.cardBack,
     required this.cardBackLine,
     required this.foldButton,
@@ -115,6 +121,8 @@ const PokerDesign neonDesign = PokerDesign(
   cardFace: Color(0xFFF7F7F9),
   cardRed: Color(0xFFE53935),
   cardBlack: Color(0xFF141414),
+  cardBlue: Color(0xFF1E6FE0),
+  cardGreen: Color(0xFF14914A),
   cardBack: Color(0xFF9F8BF2),
   cardBackLine: Color(0xFFCFC3FF),
   foldButton: Color(0xFF2A2A2F),
@@ -161,6 +169,8 @@ const PokerDesign classicDesign = PokerDesign(
   cardFace: Color(0xFFF6EEDC),
   cardRed: Color(0xFFA3262A),
   cardBlack: Color(0xFF1B1B1B),
+  cardBlue: Color(0xFF1D4C99),
+  cardGreen: Color(0xFF1E6E37),
   cardBack: Color(0xFF8E2B2B),
   cardBackLine: Color(0xFFE0C3A8),
   foldButton: Color(0xFF7A2323),
@@ -262,6 +272,11 @@ ThemeData buildTheme(PokerDesign d) {
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: d.surface,
+    ),
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: {
+        for (TargetPlatform platform in TargetPlatform.values) platform: const SmoothPageTransitionsBuilder(),
+      },
     ),
     sliderTheme: SliderThemeData(
       activeTrackColor: d.accent,

@@ -96,6 +96,36 @@ void storageSet(String key, String value) {
   }
 }
 
+// ------------------------------------------------------------ запросы к серверу (fetch)
+
+@JS('fetch')
+external JSPromise<_JSResponse> _fetch(String url, JSAny init);
+
+extension type _JSResponse._(JSObject _) implements JSObject {
+  external int get status;
+  external JSPromise<JSString> text();
+}
+
+// POST с JSON. Возвращает текст ответа или null, если сервер недоступен.
+Future<String?> httpPostJson(String url, String body) async {
+  try {
+    JSAny init = <String, Object>{
+      'method': 'POST',
+      'headers': <String, String>{'Content-Type': 'application/json'},
+      'body': body,
+      'cache': 'no-store',
+    }.jsify()!;
+    _JSResponse response = await _fetch(url, init).toDart;
+    if (response.status != 200) {
+      return null;
+    }
+    JSString text = await response.text().toDart;
+    return text.toDart;
+  } catch (e) {
+    return null;
+  }
+}
+
 // ------------------------------------------------------------ Telegram Mini App
 
 @JS('Telegram')
