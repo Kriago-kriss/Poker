@@ -127,7 +127,7 @@ export async function setupBot(botToken, publicUrl) {
   report.webhook = (await callTelegram(botToken, 'setWebhook', {
     url: `${publicUrl}/api/tg`,
     secret_token: webhookSecret(botToken),
-    allowed_updates: ['message'],
+    allowed_updates: ['message', 'callback_query'],
     drop_pending_updates: false,
   })) === true;
   report.menuButton = (await callTelegram(botToken, 'setChatMenuButton', {
@@ -142,6 +142,13 @@ export async function setupBot(botToken, publicUrl) {
 // Сообщение боту: на любое отвечаем кнопкой, которая открывает игру.
 // roomExists(code) - есть ли такой стол.
 export async function handleBotUpdate(botToken, publicUrl, update, roomExists) {
+  // Кнопка «Играть» под игрой, созданной в BotFather через /newgame: Telegram спрашивает,
+  // какой адрес открыть.
+  const callback = update && update.callback_query;
+  if (callback && callback.game_short_name) {
+    await callTelegram(botToken, 'answerCallbackQuery', { callback_query_id: callback.id, url: publicUrl });
+    return;
+  }
   const message = update && update.message;
   if (!message || !message.chat) {
     return;
