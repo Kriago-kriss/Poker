@@ -2,18 +2,25 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-// Запоминаем имя игрока, его id и последний IP в маленьком файле на телефоне.
-// Если сохранить не получилось - ничего страшного, просто спросим имя ещё раз.
+// Запоминаем имя игрока, его id, последний IP и выбранный дизайн
+// в маленьком файле на телефоне. Если сохранить не получилось - ничего страшного.
 class SavedSettings {
   String name = '';
   String playerId = '';
   String lastIp = '';
+  String design = 'neon';
+
+  // Один общий экземпляр на всё приложение, чтобы экраны не затирали изменения друг друга.
+  static SavedSettings? instance;
 
   static File settingsFile() {
     return File('${Directory.systemTemp.path}/poker_friends_settings.json');
   }
 
   static Future<SavedSettings> load() async {
+    if (instance != null) {
+      return instance!;
+    }
     SavedSettings settings = SavedSettings();
     try {
       File file = settingsFile();
@@ -22,6 +29,7 @@ class SavedSettings {
         settings.name = (data['name'] ?? '').toString();
         settings.playerId = (data['playerId'] ?? '').toString();
         settings.lastIp = (data['lastIp'] ?? '').toString();
+        settings.design = (data['design'] ?? 'neon').toString();
       }
     } catch (e) {
       // Файла нет или он испорчен.
@@ -29,6 +37,7 @@ class SavedSettings {
     if (settings.playerId.isEmpty) {
       settings.playerId = randomId();
     }
+    instance = settings;
     return settings;
   }
 
@@ -38,6 +47,7 @@ class SavedSettings {
         'name': name,
         'playerId': playerId,
         'lastIp': lastIp,
+        'design': design,
       }));
     } catch (e) {
       // Не получилось сохранить - не страшно.

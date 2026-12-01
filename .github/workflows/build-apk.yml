@@ -1,18 +1,23 @@
 # Собирает APK на серверах GitHub при каждой загрузке кода.
-# Готовый файл: вкладка Actions -> последний запуск -> Artifacts -> poker-apk
+# Готовый файл: вкладка Releases -> «Покер — последняя сборка» -> poker.apk
+# (или вкладка Actions -> последний запуск -> Artifacts -> poker-apk)
 name: Сборка APK
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -43,3 +48,15 @@ jobs:
         with:
           name: poker-apk
           path: poker.apk
+
+      # Последняя сборка всегда лежит в Releases - удобно скачать прямо с телефона.
+      - name: Выложить в Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest poker.apk \
+            --title "Покер — последняя сборка" \
+            --notes "Сборка из коммита ${GITHUB_SHA::7}" \
+            --target "$GITHUB_SHA" \
+            --latest

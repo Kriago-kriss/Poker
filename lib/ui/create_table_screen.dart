@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import '../game/table.dart';
 import '../net/server.dart';
 import '../storage.dart';
+import 'design.dart';
 import 'table_screen.dart';
+import 'widgets.dart';
 
-// Настройки нового стола. После "Открыть стол" этот телефон становится сервером.
+// Настройки нового стола. После «Открыть стол» этот телефон становится сервером.
 class CreateTableScreen extends StatefulWidget {
   final SavedSettings settings;
 
@@ -26,7 +28,7 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
   @override
   void initState() {
     super.initState();
-    tableNameController.text = 'Стол ${widget.settings.name}';
+    tableNameController.text = 'Стол друзей';
   }
 
   @override
@@ -48,7 +50,7 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
     int smallBlind = int.tryParse(smallBlindController.text.trim()) ?? 0;
     int bigBlind = int.tryParse(bigBlindController.text.trim()) ?? 0;
     if (tableName.isEmpty) {
-      tableName = 'Покер';
+      tableName = 'Стол друзей';
     }
     if (smallBlind <= 0 || bigBlind < smallBlind) {
       showMessage('Большой блайнд должен быть не меньше малого');
@@ -96,83 +98,96 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
   }
 
   Widget numberField(TextEditingController controller, String label) {
+    PokerDesign d = designOf(context);
     return TextField(
       controller: controller,
       keyboardType: TextInputType.number,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-      ),
+      style: TextStyle(color: d.text, fontSize: 18, fontWeight: FontWeight.w700),
+      decoration: InputDecoration(labelText: label),
     );
   }
 
   Widget timeChip(int seconds, String label) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: turnSeconds == seconds,
-      onSelected: (selected) {
+    PokerDesign d = designOf(context);
+    bool selected = turnSeconds == seconds;
+    return GestureDetector(
+      onTap: () {
         setState(() {
           turnSeconds = seconds;
         });
       },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? d.accent : d.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: selected ? d.accent : d.surfaceBorder),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? d.onAccent : d.text,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    PokerDesign d = designOf(context);
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(title: const Text('Новый стол')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            TextField(
-              controller: tableNameController,
-              maxLength: 24,
-              decoration: const InputDecoration(
-                labelText: 'Название стола',
-                border: OutlineInputBorder(),
+      body: ScreenBackground(
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              TextField(
+                controller: tableNameController,
+                maxLength: 24,
+                style: TextStyle(color: d.text, fontSize: 18, fontWeight: FontWeight.w700),
+                decoration: const InputDecoration(labelText: 'Название стола', counterText: ''),
               ),
-            ),
-            const SizedBox(height: 8),
-            numberField(stackController, 'Стартовый стек (фишки каждому)'),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(child: numberField(smallBlindController, 'Малый блайнд')),
-                const SizedBox(width: 12),
-                Expanded(child: numberField(bigBlindController, 'Большой блайнд')),
-              ],
-            ),
-            const SizedBox(height: 16),
-            const Text('Время на ход', style: TextStyle(color: Colors.white70)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                timeChip(15, '15 сек'),
-                timeChip(30, '30 сек'),
-                timeChip(60, '1 мин'),
-                timeChip(0, 'Без лимита'),
-              ],
-            ),
-            const SizedBox(height: 28),
-            SizedBox(
-              height: 56,
-              child: FilledButton.icon(
+              const SizedBox(height: 16),
+              numberField(stackController, 'Фишек у каждого на старте'),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(child: numberField(smallBlindController, 'Малый блайнд')),
+                  const SizedBox(width: 12),
+                  Expanded(child: numberField(bigBlindController, 'Большой блайнд')),
+                ],
+              ),
+              const SizedBox(height: 22),
+              Text('Время на ход', style: TextStyle(color: d.textMuted, fontSize: 15)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  timeChip(15, '15 сек'),
+                  timeChip(30, '30 сек'),
+                  timeChip(60, '1 мин'),
+                  timeChip(0, 'Без лимита'),
+                ],
+              ),
+              const SizedBox(height: 30),
+              AccentButton(
+                label: 'Открыть стол',
+                icon: Icons.play_arrow_rounded,
                 onPressed: starting ? null : openTable,
-                icon: const Icon(Icons.play_arrow),
-                label: const Text('Открыть стол', style: TextStyle(fontSize: 18)),
               ),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Ваш телефон станет «столом»: друзья подключатся к нему по Wi-Fi. '
-              'Не закрывайте приложение, пока идёт игра.',
-              style: TextStyle(color: Colors.white60),
-            ),
-          ],
+              const SizedBox(height: 16),
+              Text(
+                'Ваш телефон станет «столом»: друзья подключатся к нему по Wi-Fi. '
+                'Не закрывайте приложение, пока идёт игра.',
+                style: TextStyle(color: d.textMuted),
+              ),
+            ],
+          ),
         ),
       ),
     );

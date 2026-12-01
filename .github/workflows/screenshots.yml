@@ -1,0 +1,41 @@
+# Рисует скриншоты всех экранов в обоих дизайнах и кладёт их в ветку screenshots.
+name: Скриншоты
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Шрифты
+        run: sudo apt-get install -y fonts-dejavu-core
+
+      - name: Скриншоты
+        run: |
+          export MATERIAL_FONTS="$(dirname "$(dirname "$(which flutter)")")/bin/cache/artifacts/material_fonts"
+          ls "$MATERIAL_FONTS" || true
+          flutter pub get
+          SCREENSHOTS=1 flutter test test/screenshots_test.dart --update-goldens
+
+      - name: Выложить в ветку screenshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd test/screens
+          git init -q -b screenshots
+          git add .
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Скриншоты для ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots

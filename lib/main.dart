@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'storage.dart';
+import 'ui/design.dart';
 import 'ui/home_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Игра только в вертикальной ориентации.
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  // Сразу включаем дизайн, который игрок выбрал в прошлый раз.
+  SavedSettings settings = await SavedSettings.load();
+  currentDesign.value = designById(settings.design);
   runApp(const PokerApp());
 }
 
@@ -15,18 +20,17 @@ class PokerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Покер с друзьями',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF1B7F3B),
-          brightness: Brightness.dark,
-        ),
-        scaffoldBackgroundColor: const Color(0xFF0E1A14),
-      ),
-      home: const HomeScreen(),
+    // При смене дизайна приложение перерисовывается с новой темой.
+    return ValueListenableBuilder<PokerDesign>(
+      valueListenable: currentDesign,
+      builder: (BuildContext context, PokerDesign design, Widget? child) {
+        return MaterialApp(
+          title: 'Покер с друзьями',
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(design),
+          home: const HomeScreen(),
+        );
+      },
     );
   }
 }

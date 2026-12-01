@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../net/discovery.dart';
+import '../net/invite_code.dart';
 import '../storage.dart';
+import 'design.dart';
 import 'table_screen.dart';
+import 'widgets.dart';
 
-// Поиск столов в Wi-Fi сети и подключение по IP вручную.
+// «Войти по коду»: ввод кода приглашения, список столов рядом и вход по IP.
 class FindTableScreen extends StatefulWidget {
   final SavedSettings settings;
 
@@ -17,20 +21,25 @@ class FindTableScreen extends StatefulWidget {
 class _FindTableScreenState extends State<FindTableScreen> {
   List<FoundTable> tables = [];
   bool scanning = false;
+  bool joining = false;
   List<String> myIps = [];
-  final TextEditingController ipController = TextEditingController();
+  final TextEditingController codeController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    ipController.text = widget.settings.lastIp;
     startScan();
   }
 
   @override
   void dispose() {
-    ipController.dispose();
+    codeController.dispose();
     super.dispose();
+  }
+
+  void showMessage(String text) {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> startScan() async {
@@ -81,23 +90,72 @@ class _FindTableScreenState extends State<FindTableScreen> {
     ));
   }
 
-  Future<void> joinByIp() async {
-    String ip = ipController.text.trim();
-    if (ip.split('.').length != 4) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Введите IP в виде 192.168.1.5')),
-      );
+  Future<void> joinByCode() async {
+    String code = codeController.text.trim().toUpperCase();
+    if (decodeInviteCode(code) == null) {
+      showMessage('Неверный код. Код состоит из 4 символов, например K7M4');
       return;
     }
-    // Сначала проверяем, что там правда есть стол.
+    setState(() {
+      joining = true;
+    });
+    String? ip = await findHostByCode(code);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      joining = false;
+    });
+    if (ip == null) {
+      showMessage('Стол с кодом $code не найден. Проверьте, что вы в одной Wi-Fi сети с хозяином.');
+      return;
+    }
+    join(ip);
+  }
+
+  Future<void> askIp() async {
+    TextEditingController ipController = TextEditingController(text: widget.settings.lastIp);
+    String? ip = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Вход по IP'),
+          content: TextField(
+            controller: ipController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(hintText: '192.168.1.5'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+              child: const Text('Отмена'),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop(ipController.text.trim());
+              },
+              child: const Text('Войти'),
+            ),
+          ],
+        );
+      },
+    );
+    ipController.dispose();
+    if (ip == null || ip.isEmpty) {
+      return;
+    }
+    if (ip.split('.').length != 4) {
+      showMessage('Введите IP в виде 192.168.1.5');
+      return;
+    }
     FoundTable? table = await checkHost(ip);
     if (!mounted) {
       return;
     }
     if (table == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('По адресу $ip стол не найден')),
-      );
+      showMessage('По адресу $ip стол не найден');
       return;
     }
     join(ip);
@@ -105,102 +163,157 @@ class _FindTableScreenState extends State<FindTableScreen> {
 
   @override
   Widget build(BuildContext context) {
+    PokerDesign d = designOf(context);
     List<Widget> items = [];
 
-    if (scanning) {
-      items.add(const ListTile(
-        leading: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 3)),
-        title: Text('Ищем столы в сети…'),
-      ));
-    }
-    for (FoundTable table in tables) {
-      items.add(Card(
-        child: ListTile(
-          leading: const Icon(Icons.casino, size: 36, color: Color(0xFFE8C770)),
-          title: Text(table.tableName, style: const TextStyle(fontWeight: FontWeight.bold)),
-          subtitle: Text(
-            'Игроков: ${table.players} из ${table.maxPlayers} · '
-            'блайнды ${table.smallBlind}/${table.bigBlind}\n${table.ip}',
+    // Ввод кода.
+    items.add(Panel(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      child: Column(
+        children: [
+          Text('Код приглашения', style: TextStyle(color: d.textMuted, fontSize: 16)),
+          const SizedBox(height: 6),
+          TextField(
+            controller: codeController,
+            maxLength: 4,
+            textAlign: TextAlign.center,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [UpperCaseFormatter()],
+            style: TextStyle(color: d.text, fontSize: 48, fontWeight: FontWeight.w900, letterSpacing: 8),
+            decoration: const InputDecoration(
+              hintText: 'K7M4',
+              counterText: '',
+              filled: false,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+            ),
+            onSubmitted: (value) {
+              joinByCode();
+            },
           ),
-          isThreeLine: true,
-          trailing: const Icon(Icons.arrow_forward),
-          onTap: () {
-            join(table.ip);
-          },
+        ],
+      ),
+    ));
+    items.add(const SizedBox(height: 12));
+    items.add(AccentButton(
+      label: joining ? 'Ищем стол…' : 'Войти',
+      icon: Icons.login_rounded,
+      onPressed: joining ? null : joinByCode,
+    ));
+    items.add(const SizedBox(height: 22));
+    items.add(const SpadeDivider());
+    items.add(const SizedBox(height: 14));
+
+    // Столы рядом.
+    items.add(Row(
+      children: [
+        Expanded(
+          child: Text(
+            'Столы рядом',
+            style: TextStyle(color: d.text, fontSize: 19, fontWeight: FontWeight.w800),
+          ),
+        ),
+        if (scanning)
+          SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2.5, color: d.accent),
+          )
+        else
+          IconButton(
+            onPressed: startScan,
+            icon: Icon(Icons.refresh, color: d.accent2),
+            tooltip: 'Искать снова',
+          ),
+      ],
+    ));
+    items.add(const SizedBox(height: 8));
+    for (FoundTable table in tables) {
+      items.add(Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: () {
+              join(table.ip);
+            },
+            child: Panel(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  PlayerAvatar(name: table.tableName, colorIndex: table.ip.hashCode, size: 46),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          table.tableName,
+                          style: TextStyle(color: d.text, fontSize: 17, fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Игроки ${table.players}/${table.maxPlayers} · блайнды ${table.smallBlind}/${table.bigBlind}',
+                          style: TextStyle(color: d.textMuted, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right, color: d.accent2),
+                ],
+              ),
+            ),
+          ),
         ),
       ));
     }
     if (!scanning && tables.isEmpty) {
-      items.add(const Padding(
-        padding: EdgeInsets.all(16),
+      items.add(Text(
+        'Рядом столов не найдено. Попросите у хозяина код — он написан у него на экране. '
+        'Все должны быть в одной Wi-Fi сети.',
+        style: TextStyle(color: d.textMuted),
+      ));
+    }
+    if (scanning && tables.isEmpty) {
+      items.add(Text('Ищем столы в сети…', style: TextStyle(color: d.textMuted)));
+    }
+    items.add(const SizedBox(height: 14));
+    items.add(Center(
+      child: TextButton(
+        onPressed: askIp,
+        child: Text('Войти по IP-адресу', style: TextStyle(color: d.accent2)),
+      ),
+    ));
+    if (myIps.isNotEmpty) {
+      items.add(Center(
         child: Text(
-          'Столов не найдено.\n\n'
-          '• Проверьте, что вы в той же Wi-Fi сети, что и хозяин стола.\n'
-          '• Хозяин должен уже открыть стол.\n'
-          '• Или введите IP, который показан у хозяина на экране.',
-          style: TextStyle(color: Colors.white70),
+          'Ваш IP: ${myIps.join(', ')}',
+          style: TextStyle(color: d.textMuted, fontSize: 12),
         ),
       ));
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Найти стол'),
-        actions: [
-          IconButton(
-            onPressed: scanning ? null : startScan,
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Искать снова',
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(title: const Text('Войти по коду')),
+      body: ScreenBackground(
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: items,
           ),
-        ],
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(12),
-                children: items,
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.all(12),
-              color: const Color(0xFF15261D),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: ipController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(
-                            labelText: 'IP хозяина стола',
-                            hintText: '192.168.1.5',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: joinByIp,
-                        child: const Text('Войти'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    myIps.isEmpty ? 'Нет подключения к сети' : 'Ваш IP: ${myIps.join(', ')}',
-                    style: const TextStyle(fontSize: 12, color: Colors.white54),
-                  ),
-                ],
-              ),
-            ),
-          ],
         ),
       ),
     );
+  }
+}
+
+// Делает буквы кода заглавными прямо при вводе.
+class UpperCaseFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    return newValue.copyWith(text: newValue.text.toUpperCase());
   }
 }
