@@ -56,6 +56,7 @@ class _TableScreenState extends State<TableScreen> {
   late PokerClient client;
   Map<String, dynamic>? state;
   bool connected = false;
+  int connectAttempt = 0; // сколько раз уже не удалось подключиться
   bool leaving = false;
   Timer? ticker;
 
@@ -80,6 +81,13 @@ class _TableScreenState extends State<TableScreen> {
     client.onState = handleState;
     client.onError = showMessage;
     client.onFatal = handleFatal;
+    client.onRetrying = (int attempt) {
+      if (mounted) {
+        setState(() {
+          connectAttempt = attempt;
+        });
+      }
+    };
     client.onConnectionChanged = (bool value) {
       if (mounted) {
         setState(() {
@@ -618,6 +626,17 @@ class _TableScreenState extends State<TableScreen> {
             CircularProgressIndicator(color: d.accent),
             const SizedBox(height: 16),
             Text('Подключаемся к столу…', style: TextStyle(color: d.text)),
+            if (connectAttempt > 1) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Text(
+                  'Сервер не отвечает, пробуем ещё раз (попытка $connectAttempt)…',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: d.textMuted, fontSize: 13),
+                ),
+              ),
+            ],
           ],
         ),
       );

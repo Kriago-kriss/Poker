@@ -52,6 +52,7 @@ class PokerClient {
   void Function(String message)? onError;
   void Function(String message)? onFatal; // стол не найден, нас убрали и т.п.
   void Function(bool connected)? onConnectionChanged;
+  void Function(int attempt)? onRetrying; // подключиться не вышло, пробуем снова
 
   PokerClient({required this.url, required this.hello, required this.enter});
 
@@ -74,7 +75,16 @@ class PokerClient {
     if (closedByUser) {
       return;
     }
-    socket = openSocket();
+    GameSocket s = openSocket();
+    socket = s;
+    // Сервер должен прислать стол за 12 секунд. Если нет (подключение повисло) -
+    // бросаем его и подключаемся заново, а не ждём вечно.
+    Timer(const Duration(seconds: 12), () {
+      if (socket == s && handoffPlannedFor != s && !closedByUser) {
+        s.close();
+        handleClose(s);
+      }
+    });
     // Раз в 25 секунд напоминаем серверу, что мы на связи.
     pingTimer ??= Timer.periodic(const Duration(seconds: 25), (timer) {
       send({'type': 'ping'});
@@ -200,6 +210,9 @@ class PokerClient {
     }
     retryTimer?.cancel();
     retryTimer = Timer(Duration(milliseconds: delayMs), connect);
+    if (failures > 1) {
+      onRetrying?.call(failures);
+    }
     // Плашку «связь потеряна» показываем, только если быстро вернуться не вышло.
     if (connected && lostTimer == null) {
       lostTimer = Timer(const Duration(milliseconds: 2500), () {

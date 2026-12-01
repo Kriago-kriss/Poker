@@ -126,12 +126,20 @@ export async function healthHandler(req, res) {
   } catch (e) {
     database = `ошибка: ${e.message}`;
   }
+  const pingMs = Date.now() - started;
+  let clients = null;
+  try {
+    clients = await store.clientsInfo();
+  } catch (e) {
+    clients = { error: e.message };
+  }
   sendJson(res, 200, {
     ok: database === 'ok',
     region: process.env.VERCEL_REGION || 'local',
     storage: store.constructor.name === 'RedisStore' ? 'redis' : 'memory',
     database,
-    databasePingMs: Date.now() - started,
+    databasePingMs: pingMs,
+    databaseClients: clients,
     botToken: botTokenFromEnv() !== '',
     publicUrl: publicUrlFromEnv(),
   });

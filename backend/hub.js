@@ -215,8 +215,14 @@ export class GameHub {
       }
       // Сообщения одного игрока выполняем строго по очереди.
       c.queue = c.queue.then(() => this.handleMessage(c, msg)).catch((e) => {
-        console.log(`Ошибка: ${e.stack || e}`);
-        this.send(c, { type: 'error', message: 'Сервер занят, попробуйте ещё раз' });
+        console.log(`Ошибка (${String(msg.type)}): ${e.message || e}`);
+        if (!c.joined && !c.retired) {
+          // Не удалось войти (например, база не ответила) - закрываем подключение,
+          // приложение само подключится заново, возможно к другой копии сервера.
+          c.ws.close(1011, 'retry');
+          return;
+        }
+        this.send(c, { type: 'error', message: 'Сервер не ответил, попробуйте ещё раз' });
       });
     });
     ws.on('pong', () => {

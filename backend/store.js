@@ -42,8 +42,15 @@ return {1, v + 1}
 export class RedisStore {
   constructor(url) {
     const options = {
-      maxRetriesPerRequest: 3,
-      connectTimeout: 8000,
+      // Подключаемся при первой команде, а не при запуске копии сервера: Vercel может
+      // «заморозить» копию сразу после запуска, и начатое подключение протухнет.
+      lazyConnect: true,
+      connectTimeout: 5000,
+      // Команда не может висеть вечно: лучше ошибка и повтор, чем вечное «Подключаемся…».
+      commandTimeout: 6000,
+      maxRetriesPerRequest: 2,
+      keepAlive: 10000,
+      retryStrategy: (times) => Math.min(times * 200, 2000),
       enableAutoPipelining: true,
     };
     this.url = url;
@@ -163,6 +170,24 @@ export class RedisStore {
     return this.cmd.ping();
   }
 
+  // Для /api/health: сколько подключений к базе сейчас открыто.
+  async clientsInfo() {
+    const info = await this.cmd.info('clients');
+    const read = (name) => {
+      const m = info.match(new RegExp(`${name}:(\\d+)`));
+      return m ? Number(m[1]) : null;
+    };
+    let host = '';
+    try {
+      const u = new URL(this.url);
+      host = u.hostname.split('.').slice(-3).join('.');
+      host = `${u.protocol.replace(':', '')}://…${host}`;
+    } catch (e) {
+      host = '?';
+    }
+    return { host, connectedClients: read('connected_clients'), maxClients: read('maxclients') };
+  }
+
   async close() {
     this.cmd.disconnect();
     if (this.sub) {
@@ -271,6 +296,10 @@ export class MemoryStore {
 
   async ping() {
     return 'PONG';
+  }
+
+  async clientsInfo() {
+    return { host: 'memory', connectedClients: null, maxClients: null };
   }
 
   async close() {}
