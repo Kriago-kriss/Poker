@@ -475,11 +475,23 @@ class _CardViewerState extends State<CardViewer> with TickerProviderStateMixin {
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
               child: Row(
                 children: [
-                  IconButton.filledTonal(onPressed: index > 0 ? () => go(-1) : null, icon: const Icon(Icons.chevron_left_rounded, size: 32)),
+                  Visibility(
+                    visible: index > 0,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: IconButton.filledTonal(onPressed: () => go(-1), icon: const Icon(Icons.chevron_left_rounded, size: 32)),
+                  ),
                   const Spacer(),
                   IconButton.filledTonal(onPressed: toggleFlip, icon: const Icon(Icons.flip_rounded, size: 26)),
                   const Spacer(),
-                  IconButton.filledTonal(onPressed: index < widget.codes.length - 1 ? () => go(1) : null, icon: const Icon(Icons.chevron_right_rounded, size: 32)),
+                  Visibility(
+                    visible: index < widget.codes.length - 1,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: IconButton.filledTonal(onPressed: () => go(1), icon: const Icon(Icons.chevron_right_rounded, size: 32)),
+                  ),
                 ],
               ),
             ),

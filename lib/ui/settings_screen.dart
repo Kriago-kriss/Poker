@@ -257,7 +257,7 @@ class DesignPreview extends StatelessWidget {
           child: Column(
             children: [
               Text('♠', style: TextStyle(color: design.goldFrame ? design.accent2 : design.accent, fontSize: 22)),
-              Text(design.title, style: titleStyle),
+              FittedBox(fit: BoxFit.scaleDown, child: Text(design.title, style: titleStyle, maxLines: 1, softWrap: false)),
               const SizedBox(height: 10),
               // Мини-стол.
               Container(
