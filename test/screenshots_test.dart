@@ -359,7 +359,8 @@ void main() {
       s['skin'] = id == 'neon' ? 'neon' : (id == 'classic' ? 'imperial' : 'foxmoon');
       await tester.pumpWidget(app(design, preview(s)));
       await shot(tester, '${id}_20_table_skin');
-      // Зритель.
+      // Зритель (новый экран: иначе стол оставил бы прежнее состояние).
+      await tester.pumpWidget(const SizedBox());
       Map<String, dynamic> w = t.stateFor('watcher', false, 'Стол друзей', 21000);
       w['watching'] = true;
       w['watchers'] = ['Зритель'];
@@ -392,6 +393,7 @@ void main() {
       await tester.pumpWidget(app(design, preview(s)));
       await shot(tester, '${id}_22_rebuy');
       // Не успел - смотрит игру.
+      await tester.pumpWidget(const SizedBox());
       Map<String, dynamic> w = t.stateFor('me_out', false, 'Стол друзей', 21000);
       w['watching'] = true;
       w['bustedOut'] = true;

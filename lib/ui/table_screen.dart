@@ -231,9 +231,9 @@ class _TableScreenState extends State<TableScreen> {
     if (rebuyLeft > 0 && (prev == null || ((prev['rebuyMsLeft'] ?? 0) as int) == 0)) {
       telegramHaptic('heavy');
     }
-    // Не докупил (или сам встал) - теперь смотрит игру.
+    // Не докупил (или сам встал) - теперь смотрит игру (внизу - кнопка «Сесть снова»).
     if (s['bustedOut'] == true && prev != null && prev['watching'] != true) {
-      showMessage('Вы встали из-за стола и смотрите игру. Сесть снова — кнопкой внизу.');
+      telegramHaptic('rigid');
     }
 
     setState(() {
@@ -1036,6 +1036,11 @@ class _TableScreenState extends State<TableScreen> {
         ));
       }
     } else {
+      if (s['watching'] == true) {
+        // Зритель: видно, что он смотрит, и можно сесть на свободное место.
+        items.add(buildWatcherPanel(s));
+        items.add(const SizedBox(height: 6));
+      }
       items.add(Panel(
         child: Text(
           'Ждём, когда хозяин начнёт игру',
@@ -1862,22 +1867,62 @@ class _TableScreenState extends State<TableScreen> {
       status = 'Вы заменили бота — сядете со следующей раздачи';
     } else if (free > 0) {
       status = 'Есть свободное место';
-      button = AccentButton(label: 'Сесть', height: 48, fontSize: 17, onPressed: () => client.rejoin({'type': 'join', 'code': code, 'mode': 'seat'}));
+      button = AccentButton(
+        label: busted ? 'Сесть снова — ${formatChips((s['startStack'] ?? 0) as int)} со счёта' : 'Сесть',
+        height: 48,
+        fontSize: busted ? 16 : 17,
+        onPressed: () => client.rejoin({'type': 'join', 'code': code, 'mode': 'seat'}),
+      );
     } else if (bots > 0) {
       status = 'Мест нет, но можно заменить бота';
       button = AccentButton(label: 'Заменить бота', height: 48, fontSize: 16, onPressed: () => client.rejoin({'type': 'join', 'code': code, 'mode': 'replace'}));
     } else {
       status = 'Мест нет — ждём, когда кто-то выйдет';
     }
+    BoxDecoration box = BoxDecoration(
+      color: d.surface.withAlpha(230),
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: d.surfaceBorder),
+    );
+    if (busted) {
+      // Не докупил фишки: крупная кнопка «Сесть снова» под текстом.
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+          decoration: box,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.visibility_rounded, color: d.accent2),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Фишки закончились — вы смотрите игру', style: TextStyle(color: d.text, fontSize: 16, fontWeight: FontWeight.w800)),
+                        Text(button != null ? 'Можно сесть снова, когда захотите' : '$status · зрителей ${watchers.length}/$maxWatchers',
+                            style: TextStyle(color: d.textMuted, fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (button != null) ...[const SizedBox(height: 10), button],
+            ],
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
       child: Container(
         padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-        decoration: BoxDecoration(
-          color: d.surface.withAlpha(230),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: d.surfaceBorder),
-        ),
+        decoration: box,
         child: Row(
           children: [
             Icon(Icons.visibility_rounded, color: d.accent2),
@@ -1887,8 +1932,7 @@ class _TableScreenState extends State<TableScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(busted ? 'Фишки закончились' : 'Вы смотрите игру', style: TextStyle(color: d.text, fontSize: 16, fontWeight: FontWeight.w800)),
-                  if (busted) Text('Вы смотрите игру. Сядьте снова — фишки возьмутся со счёта.', style: TextStyle(color: d.textMuted, fontSize: 13)),
+                  Text('Вы смотрите игру', style: TextStyle(color: d.text, fontSize: 16, fontWeight: FontWeight.w800)),
                   Text('$status · зрителей ${watchers.length}/$maxWatchers', style: TextStyle(color: d.textMuted, fontSize: 13)),
                 ],
               ),
