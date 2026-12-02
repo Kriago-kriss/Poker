@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'motion.dart';
 
-// Оформление приложения. Три дизайна: «Неон», «Классика» и «Релиз».
+// Оформление приложения. Дизайны: «Неон», «Классика», «Релиз» и секретный «Новый год»
+// (его видно в настройках только тем, кому его выдали промокодом).
 // Все цвета и шрифты берутся отсюда, поэтому дизайн меняется сразу во всём приложении.
 class PokerDesign extends ThemeExtension<PokerDesign> {
   final String id;
@@ -51,6 +52,9 @@ class PokerDesign extends ThemeExtension<PokerDesign> {
   final bool lightActionBar;
   final bool bigIndexCards;
   final Color? comboHighlight; // обводка карт комбинации
+  // «Новый год»: снег, гирлянда вокруг стола, снежинка на рубашке.
+  final bool festive;
+  final bool secret; // открывается промокодом
 
   const PokerDesign({
     required this.id,
@@ -92,6 +96,8 @@ class PokerDesign extends ThemeExtension<PokerDesign> {
     this.lightActionBar = false,
     this.bigIndexCards = false,
     this.comboHighlight,
+    this.festive = false,
+    this.secret = false,
   });
 
   @override
@@ -240,7 +246,55 @@ const PokerDesign releaseDesign = PokerDesign(
   comboHighlight: Color(0xFFF5C518),
 );
 
-const List<PokerDesign> allDesigns = [neonDesign, classicDesign, releaseDesign];
+// Секретный дизайн «Новый год»: ночное зимнее небо, снег, красное с золотом,
+// стол в бархатном бортике с гирляндой, рубашки со снежинкой.
+const PokerDesign newYearDesign = PokerDesign(
+  id: 'newyear',
+  title: 'Новый год',
+  background: Color(0xFF0B1F3A),
+  surface: Color(0xFF142E52),
+  surfaceBorder: Color(0x66A9D4FF),
+  accent: Color(0xFFE53945),
+  accentLight: Color(0xFFFF6B6B),
+  onAccent: Color(0xFFFFFFFF),
+  accent2: Color(0xFFF6C85F),
+  text: Color(0xFFFFFFFF),
+  textMuted: Color(0xFFB9CBE6),
+  ready: Color(0xFF7BE0A0),
+  felt: Color(0xFF0E5A3E),
+  feltLine: Color(0x66F6C85F),
+  rimOuter: Color(0xFF5E0D15),
+  rimInner: Color(0xFFA81F2B),
+  cardFace: Color(0xFFFFFFFF),
+  cardRed: Color(0xFFD32F2F),
+  cardBlack: Color(0xFF15202B),
+  cardBlue: Color(0xFF1E5FC8),
+  cardGreen: Color(0xFF1F8A4C),
+  cardBack: Color(0xFFB3202A),
+  cardBackLine: Color(0xFFFFFFFF),
+  foldButton: Color(0xFF1C3A63),
+  onFoldButton: Color(0xFFFFFFFF),
+  callButton: Color(0xFF1F7A4D),
+  onCallButton: Color(0xFFFFFFFF),
+  chipColors: [Color(0xFFE53945), Color(0xFFFFFFFF), Color(0xFF1F8A4C)],
+  avatarColors: [Color(0xFFFFB3B8), Color(0xFFB8F0CF), Color(0xFFFFE6A3), Color(0xFFBFDFFF)],
+  avatarText: Color(0xFF10223D),
+  avatarRing: Color(0xFFF6C85F),
+  fontFamily: 'Roboto',
+  fontFallback: ['PokerSymbols'],
+  goldFrame: false,
+  serifTitles: false,
+  comboHighlight: Color(0xFFF6C85F),
+  festive: true,
+  secret: true,
+);
+
+const List<PokerDesign> allDesigns = [neonDesign, classicDesign, releaseDesign, newYearDesign];
+
+// Дизайны, которые игрок может выбрать: обычные и открытые ему секретные.
+List<PokerDesign> designsFor(List<String> unlocked) {
+  return [for (PokerDesign d in allDesigns) if (!d.secret || unlocked.contains(d.id)) d];
+}
 
 PokerDesign designById(String id) {
   for (PokerDesign d in allDesigns) {

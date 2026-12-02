@@ -25,6 +25,10 @@
     #loading .title { font-size: 22px; font-weight: 800; }
     #loading .hint { font-size: 14px; color: #A1A1A8; max-width: 260px; text-align: center; }
     body.classic { background: #0E271B; }
+    body.newyear { background: #0B1F3A; }
+    body.release { background: #4A6B91; }
+    body.release #loading .spade { color: #FFFFFF; }
+    body.newyear #loading .spade { color: #F6C85F; }
     body.classic #loading { color: #F3E6C8; font-family: Georgia, "Times New Roman", serif; }
     body.classic #loading .spade { color: #D4AF6A; }
     @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.88); opacity: .6; } }
@@ -40,10 +44,12 @@
   <script>
     // Цвета под выбранный дизайн ещё до загрузки игры.
     (function () {
-      var classic = false;
-      try { classic = localStorage.getItem('poker_design') === 'classic'; } catch (e) {}
-      var color = classic ? '#0E271B' : '#17171A';
+      var design = '';
+      try { design = localStorage.getItem('poker_design') || ''; } catch (e) {}
+      var classic = design === 'classic';
+      var color = classic ? '#0E271B' : design === 'newyear' ? '#0B1F3A' : design === 'release' ? '#4A6B91' : '#17171A';
       if (classic) { document.body.classList.add('classic'); }
+      if (design === 'newyear' || design === 'release') { document.body.classList.add(design); }
       var app = window.Telegram && window.Telegram.WebApp;
       if (app && app.initData) {
         try {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'net/account.dart';
 import 'platform/bridge.dart';
 import 'storage.dart';
 import 'ui/design.dart';
@@ -18,6 +19,17 @@ void main() {
   // Сразу включаем дизайн, который игрок выбрал в прошлый раз.
   SavedSettings settings = SavedSettings.load();
   currentDesign.value = designById(settings.design);
+  // Секретный дизайн остаётся, только если он открыт у этого аккаунта.
+  currentAccount.addListener(() {
+    AccountInfo? account = currentAccount.value;
+    PokerDesign design = currentDesign.value;
+    if (account != null && design.secret && !account.designs.contains(design.id)) {
+      currentDesign.value = neonDesign;
+      SavedSettings saved = SavedSettings.load();
+      saved.design = neonDesign.id;
+      saved.save();
+    }
+  });
 
   // Telegram: на весь экран, цвет шапки под дизайн, кнопка «Назад».
   telegramSetup();

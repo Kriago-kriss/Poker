@@ -57,16 +57,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (result.ok) {
       promoController.clear();
       telegramHaptic('heavy');
-      showDialog<void>(
+      // Промокод открыл секретное оформление - предлагаем сразу включить.
+      PokerDesign? unlocked;
+      for (String id in result.designs) {
+        PokerDesign design = designById(id);
+        if (design.id == id && design.secret) {
+          unlocked = design;
+        }
+      }
+      bool? enable = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Промокод принят!'),
-          content: Text(result.message.isEmpty ? 'Готово' : result.message, style: const TextStyle(fontSize: 17)),
+          title: Text(unlocked != null ? 'Секретное оформление!' : 'Промокод принят!'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(result.message.isEmpty ? 'Готово' : result.message, style: const TextStyle(fontSize: 17)),
+              if (unlocked != null) ...[
+                const SizedBox(height: 14),
+                SizedBox(width: 150, child: DesignPreview(design: unlocked, selected: false, onTap: () => Navigator.of(dialogContext).pop(true))),
+              ],
+            ],
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Отлично')),
+            if (unlocked != null) TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Позже')),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(unlocked != null),
+              child: Text(unlocked != null ? 'Включить' : 'Отлично'),
+            ),
           ],
         ),
       );
+      if (enable == true && unlocked != null && mounted) {
+        chooseDesign(unlocked);
+      }
     } else {
       telegramHaptic('rigid');
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result.error)));
@@ -87,20 +112,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     PokerDesign d = designOf(context);
-    List<Widget> tiles = [];
-    for (PokerDesign design in allDesigns) {
-      if (tiles.isNotEmpty) {
-        tiles.add(const SizedBox(width: 8));
+    // Секретные дизайны видны, только если их открыли промокодом.
+    List<PokerDesign> designs = designsFor(currentAccount.value?.designs ?? const []);
+    if (d.secret && !designs.contains(d)) {
+      designs.add(d);
+    }
+    // До трёх дизайнов - в один ряд, больше - по два в ряд.
+    int perRow = designs.length <= 3 ? designs.length : 2;
+    List<Widget> rows = [];
+    for (int start = 0; start < designs.length; start += perRow) {
+      List<Widget> tiles = [];
+      for (PokerDesign design in designs.skip(start).take(perRow)) {
+        if (tiles.isNotEmpty) {
+          tiles.add(const SizedBox(width: 8));
+        }
+        tiles.add(Expanded(
+          child: DesignPreview(
+            design: design,
+            selected: design.id == d.id,
+            onTap: () {
+              chooseDesign(design);
+            },
+          ),
+        ));
       }
-      tiles.add(Expanded(
-        child: DesignPreview(
-          design: design,
-          selected: design.id == d.id,
-          onTap: () {
-            chooseDesign(design);
-          },
-        ),
-      ));
+      while (tiles.length < perRow * 2 - 1) {
+        tiles.add(const SizedBox(width: 8));
+        tiles.add(const Expanded(child: SizedBox()));
+      }
+      if (rows.isNotEmpty) {
+        rows.add(const SizedBox(height: 10));
+      }
+      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: tiles));
     }
 
     return Scaffold(
@@ -116,7 +159,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 style: TextStyle(color: d.text, fontSize: 20, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 14),
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: tiles),
+              ...rows,
               const SizedBox(height: 18),
               Text(
                 'Дизайн видите только вы — у каждого игрока свой.',
@@ -159,7 +202,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Промокоды дают фишки, особые рамки и приписки.',
+                'Промокоды дают фишки, доллары, особые рамки и приписки. А некоторые — кое-что секретное.',
                 style: TextStyle(color: d.textMuted, fontSize: 14),
               ),
               if (currentAccount.value?.isAdmin == true) ...[
@@ -256,7 +299,10 @@ class DesignPreview extends StatelessWidget {
           ),
           child: Column(
             children: [
-              Text('♠', style: TextStyle(color: design.goldFrame ? design.accent2 : design.accent, fontSize: 22)),
+              if (design.festive)
+                Icon(Icons.ac_unit_rounded, color: design.accent2, size: 24)
+              else
+                Text('♠', style: TextStyle(color: design.goldFrame ? design.accent2 : design.accent, fontSize: 22)),
               FittedBox(fit: BoxFit.scaleDown, child: Text(design.title, style: titleStyle, maxLines: 1, softWrap: false)),
               const SizedBox(height: 10),
               // Мини-стол.

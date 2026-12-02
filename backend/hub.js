@@ -21,6 +21,7 @@ export const DEFAULT_PAUSES = {
   reveal: 20000, // столько ждём, пока игроки сами откроют карты
   botThinkMin: 600, // бот «думает» над ходом от и до
   botThinkMax: 1600,
+  rebuy: 10000, // столько есть у проигравшего все фишки, чтобы докупить; потом он зритель
 };
 
 export const EMOTE_COUNT = 8; // смайлики
@@ -40,15 +41,61 @@ export function parseRoom(text) {
   doc.table = PokerTable.fromJSON(doc.table);
   doc.watchers = doc.watchers || {}; // зрители: id -> { name, conn, at }
   doc.pending = doc.pending || []; // заменили бота посреди раздачи - сядут со следующей
+  doc.rebuyUntil = doc.rebuyUntil || {}; // id -> до какого времени можно докупить фишки
   return doc;
+}
+
+// Игрок без фишек и не в раздаче: ему пора докупать.
+function needsRebuy(t, p) {
+  return !p.bot && !p.leaving && p.stack <= 0 && !(t.handInProgress() && p.inHand);
+}
+
+// Время на докупку истекло (или игрок сам решил смотреть): он встаёт из-за стола и смотрит игру.
+// Без связи со столом - просто выходит. Фишек у него нет, поэтому на счёт ничего не вернётся.
+export function bustToWatcher(doc, userId, now, byChoice = false) {
+  const t = doc.table;
+  delete doc.rebuyUntil[userId];
+  const p = t.playerById(userId);
+  if (!p || !needsRebuy(t, p)) {
+    return false;
+  }
+  t.players = t.players.filter((x) => x !== p);
+  const conn = doc.live[userId];
+  delete doc.live[userId];
+  if (conn) {
+    // Проигравший смотрит игру, даже если зрителей уже трое: он только что сидел за столом.
+    doc.watchers[userId] = { name: p.name, conn, at: now, busted: true };
+    t.addLog(byChoice ? `${p.name} встаёт из-за стола и смотрит игру` : `${p.name} не докупил фишки и теперь смотрит игру`);
+  } else {
+    t.addLog(`${p.name} не докупил фишки и выходит из-за стола`);
+  }
+  if (doc.hostId === userId) {
+    passHost(doc);
+  }
+  return true;
 }
 
 // Время на ход и паузы. Записываем в стол время, когда что-то должно произойти.
 export function scheduleTimers(doc, now, pauses) {
   const t = doc.table;
   // Ждущие места садятся, как только раздачи нет (и следующая сама не начнётся).
-  if (doc.pending.length > 0 && (t.stage === 'waiting' || (t.stage === 'handover' && !readyForNextHand(t)))) {
+  if (doc.pending.length > 0 && (t.stage === 'waiting' || (t.stage === 'handover' && !readyForNextHand(t, doc)))) {
     seatPending(doc);
+  }
+  // Кончились фишки - включаем время на докупку (10 секунд), докупил - выключаем.
+  const rebuyUntil = {};
+  for (const p of t.players) {
+    if (needsRebuy(t, p)) {
+      rebuyUntil[p.id] = doc.rebuyUntil[p.id] || now + (pauses.rebuy ?? DEFAULT_PAUSES.rebuy);
+    }
+  }
+  doc.rebuyUntil = rebuyUntil;
+  // Раздачу придерживали, пока игрок решал. Все решили - начинаем почти сразу.
+  if (doc.nextHandWaiting && Object.keys(rebuyUntil).length === 0) {
+    doc.nextHandWaiting = false;
+    if (doc.nextHandAt) {
+      doc.nextHandAt = Math.min(doc.nextHandAt, now + 800);
+    }
   }
   if (t.isBetting() && !t.runout && t.turnSeat >= 0) {
     const p = t.playerAtSeat(t.turnSeat);
@@ -95,7 +142,7 @@ export function scheduleTimers(doc, now, pauses) {
     doc.botRevealAt = 0;
   }
 
-  if (readyForNextHand(t)) {
+  if (readyForNextHand(t, doc)) {
     if (!doc.nextHandAt) {
       let ms = pauses.beforeFirstHand;
       if (t.stage === 'handover') {
@@ -108,11 +155,15 @@ export function scheduleTimers(doc, now, pauses) {
   }
 }
 
-function readyForNextHand(t) {
+// Можно начинать следующую раздачу. Игроки, которые сейчас докупают фишки, тоже считаются:
+// раздачу подождём, пока они решают (см. applyDue).
+function readyForNextHand(t, doc) {
   const betweenHands = t.stage === 'waiting' || t.stage === 'handover';
+  const deciding = (p) => doc && doc.rebuyUntil && doc.rebuyUntil[p.id] && !p.sittingOut && p.connected && !p.leaving;
+  const could = t.players.filter((p) => t.eligibleForHand(p) || deciding(p));
   // Боты сами с собой не играют: нужен хотя бы один человек.
-  const human = t.players.some((p) => !p.bot && t.eligibleForHand(p));
-  return betweenHands && t.gameStarted && !t.paused && human && t.canStartHand();
+  const human = could.some((p) => !p.bot);
+  return betweenHands && t.gameStarted && !t.paused && human && could.length >= 2;
 }
 
 // Выполнить то, чему пришло время. Возвращает true, если что-то изменилось.
@@ -147,8 +198,24 @@ export function applyDue(doc, now) {
     t.revealAll();
     return true;
   }
+  // Не докупил вовремя - встаёт из-за стола и смотрит.
+  const expired = Object.keys(doc.rebuyUntil).filter((id) => now >= doc.rebuyUntil[id]);
+  if (expired.length > 0) {
+    for (const id of expired) {
+      bustToWatcher(doc, id, now);
+    }
+    return true;
+  }
   if (doc.nextHandAt && now >= doc.nextHandAt) {
+    // Кто-то ещё решает, докупать ли фишки, - ждём его.
+    const waitUntil = Math.max(0, ...Object.values(doc.rebuyUntil));
+    if (waitUntil > now) {
+      doc.nextHandAt = waitUntil + 50;
+      doc.nextHandWaiting = true;
+      return true;
+    }
     doc.nextHandAt = 0;
+    doc.nextHandWaiting = false;
     seatPending(doc); // заменившие ботов садятся перед новой раздачей
     // Проигравшийся бот докупает фишки.
     for (const p of t.players) {
@@ -158,7 +225,7 @@ export function applyDue(doc, now) {
         t.addLog(`${p.name} докупает ${t.startStack} фишек`);
       }
     }
-    if (readyForNextHand(t)) {
+    if (readyForNextHand(t, doc) && t.players.some((p) => !p.bot && t.eligibleForHand(p))) {
       t.startHand();
     }
     return true;
@@ -640,7 +707,7 @@ export class GameHub {
     room.timer = null;
     const doc = room.doc;
     let due = 0;
-    for (const at of [doc.turnDeadline, doc.runoutAt, doc.nextHandAt, doc.revealAt, doc.botRevealAt]) {
+    for (const at of [doc.turnDeadline, doc.runoutAt, doc.nextHandAt, doc.revealAt, doc.botRevealAt, ...Object.values(doc.rebuyUntil)]) {
       if (at && (due === 0 || at < due)) {
         due = at;
       }
@@ -687,6 +754,12 @@ export class GameHub {
       }
       const live = doc.live[c.userId];
       const player = doc.table.playerById(c.userId);
+      const seen = doc.watchers[c.userId];
+      if (live !== c.id && !player && seen && seen.conn === c.id) {
+        c.watching = true; // не докупил фишки - теперь смотрит
+        this.sendState(room, c, msLeft);
+        continue;
+      }
       if (live !== c.id) {
         const kickedAt = doc.kicked[c.userId];
         if (kickedAt && (!player || player.leaving)) {
@@ -726,6 +799,15 @@ export class GameHub {
     state.maxWatchers = MAX_WATCHERS;
     state.seatsFree = Math.max(0, MAX_SEATS - t.players.length - doc.pending.length);
     state.botsCount = t.players.filter((p) => p.bot && !p.leaving).length;
+    // Время на докупку: своё и у других (видно на их местах).
+    state.rebuySeconds = Math.round(this.pauses.rebuy / 1000);
+    state.rebuyMsLeft = doc.rebuyUntil[c.userId] ? Math.max(0, doc.rebuyUntil[c.userId] - now) : 0;
+    state.rebuying = {};
+    for (const [id, at] of Object.entries(doc.rebuyUntil)) {
+      state.rebuying[id] = Math.max(0, at - now);
+    }
+    const w = doc.watchers[c.userId];
+    state.bustedOut = c.watching === true && w !== undefined && w.busted === true;
     this.send(c, state);
   }
 
@@ -1286,6 +1368,11 @@ export class GameHub {
         doc.emotes.push({ n: doc.emoteSeq, id: playerId, e, at: now });
       } else if (type === 'sitout') {
         t.setSittingOut(playerId, msg.value === true);
+      } else if (type === 'spectate') {
+        // Фишки кончились, докупать не хочется - сразу в зрители.
+        if (!bustToWatcher(doc, playerId, now, true)) {
+          error = 'Встать из-за стола и смотреть можно, когда кончились фишки';
+        }
       } else if (type === 'leave') {
         t.removePlayer(playerId);
         delete doc.live[playerId];

@@ -830,6 +830,9 @@ class _PromosTabState extends State<_PromosTab> {
     for (String a in jsonStrings(p['avatars'])) {
       parts.add('аватарка «${cat.avatar(a)?.name ?? a}»');
     }
+    for (String id in jsonStrings(p['designs'])) {
+      parts.add('оформление «${designById(id).title}»');
+    }
     return parts.join(', ');
   }
 
@@ -904,9 +907,10 @@ class RewardPicker extends StatelessWidget {
   final Set<String> frames;
   final Set<String> titles;
   final Set<String> avatars;
+  final Set<String>? designs; // секретные оформления (только в промокодах)
   final VoidCallback onChanged;
 
-  const RewardPicker({super.key, required this.frames, required this.titles, required this.avatars, required this.onChanged});
+  const RewardPicker({super.key, required this.frames, required this.titles, required this.avatars, this.designs, required this.onChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -919,9 +923,19 @@ class RewardPicker extends StatelessWidget {
       onChanged();
     }
 
+    Set<String>? designSet = designs;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (designSet != null)
+          adminSection(
+            d,
+            'Секретное оформление',
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (PokerDesign design in allDesigns.where((x) => x.secret))
+                _SecretDesignTile(design: design, selected: designSet.contains(design.id), onTap: () => flip(designSet, design.id)),
+            ]),
+          ),
         adminSection(
           d,
           'Рамки',
@@ -949,6 +963,59 @@ class RewardPicker extends StatelessWidget {
   }
 }
 
+// Плитка секретного оформления в промокоде: мини-превью и переключатель.
+class _SecretDesignTile extends StatelessWidget {
+  final PokerDesign design;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SecretDesignTile({required this.design, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    PokerDesign d = designOf(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: selected ? d.accent.withAlpha(36) : const Color(0x00000000),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: selected ? d.accent : d.surfaceBorder, width: selected ? 2 : 1),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [design.surface, design.background]),
+                border: Border.all(color: design.accent2, width: 1.5),
+              ),
+              child: Stack(alignment: Alignment.center, children: [
+                Container(width: 34, height: 22, decoration: BoxDecoration(color: design.felt, borderRadius: BorderRadius.circular(12), border: Border.all(color: design.rimInner, width: 3))),
+                Positioned(top: 4, child: Icon(Icons.ac_unit_rounded, size: 14, color: design.accent2)),
+              ]),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('«${design.title}»', style: TextStyle(color: d.text, fontSize: 17, fontWeight: FontWeight.w800)),
+                Text('Снег, гирлянда у стола, рубашки со снежинкой. Игрок увидит его в настройках только после промокода.',
+                    style: TextStyle(color: d.textMuted, fontSize: 13)),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            Icon(selected ? Icons.check_circle_rounded : Icons.circle_outlined, color: selected ? d.accent : d.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 // Создание и изменение промокода.
 class PromoEditScreen extends StatefulWidget {
   final Map<String, dynamic>? promo;
@@ -969,6 +1036,7 @@ class _PromoEditScreenState extends State<PromoEditScreen> {
   Set<String> frames = {};
   Set<String> titles = {};
   Set<String> avatars = {};
+  Set<String> designs = {};
   bool busy = false;
 
   bool get editing => widget.promo != null;
@@ -987,6 +1055,7 @@ class _PromoEditScreenState extends State<PromoEditScreen> {
       frames = jsonStrings(p['frames']).toSet();
       titles = jsonStrings(p['titles']).toSet();
       avatars = jsonStrings(p['avatars']).toSet();
+      designs = jsonStrings(p['designs']).toSet();
     } else {
       generate();
     }
@@ -1018,6 +1087,7 @@ class _PromoEditScreenState extends State<PromoEditScreen> {
       'frames': frames.toList(),
       'titles': titles.toList(),
       'avatars': avatars.toList(),
+      'designs': designs.toList(),
     });
     if (!mounted) {
       return;
@@ -1089,7 +1159,7 @@ class _PromoEditScreenState extends State<PromoEditScreen> {
                   ]),
                 ]),
               ),
-              RewardPicker(frames: frames, titles: titles, avatars: avatars, onChanged: () => setState(() {})),
+              RewardPicker(frames: frames, titles: titles, avatars: avatars, designs: designs, onChanged: () => setState(() {})),
               const SizedBox(height: 18),
               AccentButton(label: busy ? 'Сохраняем…' : (editing ? 'Сохранить' : 'Создать'), icon: Icons.check_rounded, onPressed: busy ? null : save),
             ],

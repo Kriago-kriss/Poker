@@ -177,6 +177,24 @@ test('промокоды: по числу, по времени, бессрочн
   assert.equal(publicAccount(r.account, cat).titleText, 'Дрон');
 });
 
+test('секретное новогоднее оформление - только по промокоду', async () => {
+  const { accounts, cat } = await setup();
+  await accounts.touch('tg1', 'Коля', '');
+  assert.deepEqual(publicAccount(await accounts.get('tg1'), cat).designs, []);
+  // Одно оформление - уже награда; неизвестные отбрасываются.
+  let r = await accounts.savePromo({ code: 'snow2027', mode: 'forever', designs: ['newyear', 'nope'] });
+  assert.ok(r.ok, r.error);
+  assert.deepEqual(r.promo.designs, ['newyear']);
+  assert.deepEqual((await accounts.listPromos())[0].designs, ['newyear']);
+  r = await accounts.savePromo({ code: 'empty1', mode: 'forever', designs: ['nope'] });
+  assert.match(r.error, /оформление/);
+  r = await accounts.redeemPromo('tg1', 'SNOW2027');
+  assert.ok(!r.error, r.error);
+  assert.deepEqual(r.designs, ['newyear']);
+  assert.match(r.message, /новогоднее оформление/);
+  assert.deepEqual(publicAccount(r.account, cat).designs, ['newyear']);
+});
+
 test('код администратора и действия админки', async () => {
   const code = 'test-admin-code-1234';
   process.env.ADMIN_CODE_SHA256 = createHash('sha256').update(code).digest('hex');

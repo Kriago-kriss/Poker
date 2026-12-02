@@ -103,6 +103,16 @@ export const AVATAR_COUNT = 24;
 // Рамки. «Без рамки» есть у всех; рамки рангов открываются с рангом; остальные - особые:
 // их выдаёт администратор (по ID игрока, через промокод или кейс). Свои рамки администратора
 // (id с «f_») лежат в каталоге и тоже особые.
+// Секретные оформления приложения: их не видно в настройках, пока не выдадут промокодом.
+export const SECRET_DESIGNS = [{ id: 'newyear', name: 'Новогоднее оформление' }];
+export function isSecretDesign(id) {
+  return SECRET_DESIGNS.some((d) => d.id === id);
+}
+function designName(id) {
+  const d = SECRET_DESIGNS.find((x) => x.id === id);
+  return d ? d.name : id;
+}
+
 export const GRANT_FRAMES = ['gold', 'silver', 'neon', 'ocean', 'rose', 'newyear', 'halloween', 'valentine', 'cosmos', 'spring'];
 export const FRAMES = [{ id: 'none', level: 1 }];
 for (let rank = 0; rank < RANK_COUNT; rank++) {
@@ -294,6 +304,7 @@ function upgrade(acc) {
   acc.pity = acc.pity || {}; // кейс -> открытий подряд без новой карты
   acc.promos = acc.promos || []; // какие промокоды уже вводил
   acc.newsSeen = acc.newsSeen || 0;
+  acc.designs = acc.designs || []; // открытые секретные оформления
   return acc;
 }
 
@@ -369,6 +380,7 @@ export function publicAccount(acc, cat, now = Date.now()) {
     })),
     deck: deckOf(acc),
     newsSeen: acc.newsSeen,
+    designs: acc.designs.filter(isSecretDesign),
   };
 }
 
@@ -817,12 +829,17 @@ export class Accounts {
           acc.avatars.push(a);
         }
       }
+      for (const d of promo.designs) {
+        if (isSecretDesign(d) && !acc.designs.includes(d)) {
+          acc.designs.push(d);
+        }
+      }
       return {};
     });
     if (r.error) {
       return r;
     }
-    return { ...r, message: promoMessage(promo, cat) };
+    return { ...r, message: promoMessage(promo, cat), designs: promo.designs.filter(isSecretDesign) };
   }
 
   // ------------------------------------------------------------ промокоды (для админа)
@@ -843,7 +860,7 @@ export class Accounts {
       }
       out.push({
         code: p.code, mode: p.mode, uses: p.uses, until: p.until, chips: p.chips, usd: p.usd,
-        frames: p.frames, titles: p.titles, avatars: p.avatars, used: p.usedBy.length,
+        frames: p.frames, titles: p.titles, avatars: p.avatars, designs: p.designs, used: p.usedBy.length,
       });
     }
     out.sort((a, b) => a.code.localeCompare(b.code));
@@ -851,7 +868,7 @@ export class Accounts {
   }
 
   // mode: 'uses' - N раз (потом удаляется), 'until' - до даты, 'forever' - бессрочно.
-  async savePromo({ code, mode, uses, until, chips, usd, frames, titles, avatars }) {
+  async savePromo({ code, mode, uses, until, chips, usd, frames, titles, avatars, designs }) {
     const c = normalizePromo(code);
     if (c.length < 3) {
       return { error: 'Промокод - от 3 букв или цифр' };
@@ -877,8 +894,9 @@ export class Accounts {
     const fr = [...new Set((frames || []).filter((f) => isGrantFrame(cat, f)))];
     const ti = [...new Set((titles || []).filter((t) => findTitle(cat, t)))];
     const av = [...new Set((avatars || []).filter((a) => findAvatar(cat, a)))];
-    if (ch === 0 && us === 0 && fr.length === 0 && ti.length === 0 && av.length === 0) {
-      return { error: 'Добавьте в промокод фишки, доллары, рамку, приписку или аватарку' };
+    const de = [...new Set((Array.isArray(designs) ? designs : []).filter(isSecretDesign))];
+    if (ch === 0 && us === 0 && fr.length === 0 && ti.length === 0 && av.length === 0 && de.length === 0) {
+      return { error: 'Добавьте в промокод фишки, доллары, рамку, приписку, аватарку или оформление' };
     }
     const key = promoKey(c);
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -886,7 +904,7 @@ export class Accounts {
       const old = cur ? upgradePromo(JSON.parse(cur.text)) : null;
       const promo = {
         code: c, mode: m, uses: m === 'uses' ? u : 0, until: m === 'until' ? end : 0,
-        chips: ch, usd: us, frames: fr, titles: ti, avatars: av,
+        chips: ch, usd: us, frames: fr, titles: ti, avatars: av, designs: de,
         usedBy: old ? old.usedBy : [], createdAt: old ? old.createdAt : Date.now(),
       };
       const r = await this.store.casDoc(key, cur ? cur.v : 0, JSON.stringify(promo));
@@ -1008,6 +1026,7 @@ function upgradePromo(p) {
   p.frames = p.frames || [];
   p.titles = p.titles || [];
   p.avatars = p.avatars || [];
+  p.designs = p.designs || [];
   p.usedBy = p.usedBy || [];
   return p;
 }
@@ -1034,6 +1053,9 @@ function promoMessage(promo, cat) {
   for (const a of promo.avatars) {
     const item = findAvatar(cat, a);
     parts.push(`аватарка «${item ? item.name : a}»`);
+  }
+  for (const d of promo.designs) {
+    parts.push(designName(d).toLowerCase());
   }
   return parts.length ? `Получено: ${parts.join(', ')}` : 'Промокод принят';
 }

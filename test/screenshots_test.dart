@@ -154,6 +154,7 @@ void main() {
       'savingsPerDay': 250.0,
       'daily': {'rewards': [1000, 2000, 1000, 1500, 5000, 1000, 7000], 'day': 3, 'claimed': true},
       'deck': 'foxmoon',
+      'designs': ['newyear'],
       'decks': [
         {'id': 'classic', 'name': 'Классика', 'free': true, 'count': 52, 'built': true, 'cards': ''},
         {'id': 'foxmoon', 'name': 'Лисья луна', 'free': false, 'count': 52, 'built': true, 'cards': '1' * 52},
@@ -369,11 +370,52 @@ void main() {
       await shot(tester, '${id}_21_watcher');
       await tester.pumpWidget(const SizedBox());
     });
+
+    testWidgets('$id rebuy timer', skip: skipScreens, (WidgetTester tester) async {
+      await setPhone(tester);
+      PokerTable t = tableOnFlop();
+      Map<String, dynamic> s = t.stateFor('me', true, 'Стол друзей', 0);
+      // Раздача кончилась, у меня 0 фишек: 7 секунд на докупку.
+      s['stage'] = 'handover';
+      s['actions'] = null;
+      for (dynamic item in s['players'] as List<dynamic>) {
+        Map<String, dynamic> p = item as Map<String, dynamic>;
+        p['inHand'] = false;
+        p['hasCards'] = false;
+        if (p['id'] == 'me') {
+          p['stack'] = 0;
+        }
+      }
+      s['rebuyMsLeft'] = 7000;
+      s['rebuySeconds'] = 10;
+      s['rebuying'] = {'me': 7000};
+      await tester.pumpWidget(app(design, preview(s)));
+      await shot(tester, '${id}_22_rebuy');
+      // Не успел - смотрит игру.
+      Map<String, dynamic> w = t.stateFor('me_out', false, 'Стол друзей', 21000);
+      w['watching'] = true;
+      w['bustedOut'] = true;
+      w['watchers'] = ['Коля'];
+      w['maxWatchers'] = 3;
+      w['seatsFree'] = 1;
+      w['botsCount'] = 1;
+      await tester.pumpWidget(app(design, preview(w)));
+      await shot(tester, '${id}_23_busted');
+      await tester.pumpWidget(const SizedBox());
+    });
   }
+
+  testWidgets('promo with secret design', skip: skipScreens, (WidgetTester tester) async {
+    await setPhone(tester);
+    await tester.pumpWidget(app(neonDesign, const PromoEditScreen(promo: {'code': 'SNOW2027', 'mode': 'forever', 'designs': ['newyear'], 'chips': 2027})));
+    await shot(tester, 'neon_24_promo_design');
+  });
 
   testWidgets('settings', skip: skipScreens, (WidgetTester tester) async {
     await setPhone(tester);
     await tester.pumpWidget(app(neonDesign, const SettingsScreen()));
     await shot(tester, 'neon_7_settings');
+    await tester.pumpWidget(app(newYearDesign, const SettingsScreen()));
+    await shot(tester, 'newyear_7_settings');
   });
 }

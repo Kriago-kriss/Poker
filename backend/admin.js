@@ -9,6 +9,7 @@ import {
   levelInfo,
   levelThreshold,
   MAX_LEVEL,
+  SECRET_DESIGNS,
 } from './accounts.js';
 import { findAvatar, findTitle, publicCatalog, TITLE_COLORS } from './catalog.js';
 import { countCards, DECKS, EMPTY_CARDS, isCollectible, setCard } from './decks.js';
@@ -67,6 +68,7 @@ export async function adminAction(ctx, action, body, me) {
         decks: DECKS,
         titleColors: TITLE_COLORS,
         maxLevel: MAX_LEVEL,
+        designs: SECRET_DESIGNS,
       };
 
     // ------------------------------------------------------ игроки

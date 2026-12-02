@@ -78,6 +78,7 @@ class AccountInfo {
   final String deck; // колода, которая используется
   final List<String> avatars; // выданные аватарки из каталога
   final int newsSeen;
+  final List<String> designs; // открытые секретные оформления
 
   AccountInfo({
     required this.id,
@@ -123,6 +124,7 @@ class AccountInfo {
     this.deck = 'classic',
     this.avatars = const [],
     this.newsSeen = 0,
+    this.designs = const [],
   });
 
   // Накопления с процентами на эту секунду (в центах, с долями).
@@ -208,6 +210,7 @@ class AccountInfo {
       deck: (j['deck'] ?? 'classic').toString(),
       avatars: _strings(j['avatars']),
       newsSeen: _int(j['newsSeen']),
+      designs: _strings(j['designs']),
       id: (j['id'] ?? '').toString(),
       pid: _int(j['pid']),
       name: (j['name'] ?? '').toString(),
@@ -271,8 +274,9 @@ class AccountResult {
   final int claimed;
   final String message;
   final AccountInfo? account;
+  final List<String> designs; // промокод открыл оформление
 
-  AccountResult({required this.ok, required this.error, required this.claimed, required this.account, this.message = ''});
+  AccountResult({required this.ok, required this.error, required this.claimed, required this.account, this.message = '', this.designs = const []});
 }
 
 // Последний известный аккаунт - экраны перерисовываются, когда он меняется.
@@ -306,6 +310,7 @@ Future<AccountResult> accountRequest(String action, [Map<String, dynamic> extra 
       claimed: AccountInfo._int(data['claimed']),
       message: (data['message'] ?? '').toString(),
       account: account,
+      designs: AccountInfo._strings(data['designs']),
     );
   } catch (e) {
     return AccountResult(ok: false, error: 'Ошибка сервера', claimed: 0, account: null);

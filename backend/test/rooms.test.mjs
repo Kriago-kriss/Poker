@@ -3,14 +3,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import WebSocket, { WebSocketServer } from 'ws';
-import { GameHub, listPublicRooms } from '../hub.js';
+import { applyDue, GameHub, listPublicRooms, scheduleTimers } from '../hub.js';
+import { PokerTable } from '../engine.js';
 import { MemoryStore } from '../store.js';
 
 const PAUSES = { afterShowdown: 30, afterFold: 20, beforeFirstHand: 30, runout: 10, reveal: 300, botThinkMin: 10, botThinkMax: 30 };
 
-async function startHub() {
+async function startHub(pauses = {}) {
   const store = new MemoryStore();
-  const hub = new GameHub({ store, botToken: '', allowGuests: true, pauses: PAUSES, startBalance: 1000000 });
+  const hub = new GameHub({ store, botToken: '', allowGuests: true, pauses: { ...PAUSES, ...pauses }, startBalance: 1000000 });
   const server = http.createServer();
   const wss = new WebSocketServer({ server });
   wss.on('connection', (ws) => hub.handleSocket(ws));
@@ -49,6 +50,10 @@ function client(url, id) {
       const me = m.players.find((p) => p.id === m.you);
       if (c.autoplay && m.stage === 'showdown' && me && me.mustReveal) {
         ws.send(JSON.stringify({ type: 'reveal' }));
+      }
+      if (c.autoplay && me && m.rebuyMsLeft > 0 && c.rebuyHand !== m.handNumber) {
+        c.rebuyHand = m.handNumber; // проигрался - докупает сразу
+        ws.send(JSON.stringify({ type: 'rebuy' }));
       }
     }
   });
@@ -180,6 +185,133 @@ test('стол из 8 человек и 3 зрителей не виден в с
     await waitFor(() => host.state.watchers.length === 2, 'зритель ушёл');
     assert.equal((await listPublicRooms(env.store)).length, 1); // место освободилось
     for (const c of people) {
+      c.ws.close();
+    }
+  } finally {
+    env.close();
+  }
+});
+
+// Стол в базе для проверок таймеров без сервера.
+function tableDoc(stacks, now) {
+  const table = new PokerTable({ smallBlind: 10, bigBlind: 20, startStack: 1000, turnSeconds: 10 });
+  table.nameTakeover = false;
+  const live = {};
+  for (const [id, stack] of Object.entries(stacks)) {
+    table.addPlayer(id, id, stack);
+    live[id] = `conn_${id}`;
+  }
+  table.gameStarted = true;
+  table.stage = 'handover';
+  table.handNumber = 3;
+  const doc = { code: 'TEST', tableName: 'Т', hostId: Object.keys(stacks)[0], table, live, kicked: {}, watchers: {}, pending: [], rebuyUntil: {}, turnKey: '', turnDeadline: 0, runoutAt: 0, nextHandAt: 0, revealAt: 0 };
+  scheduleTimers(doc, now, { ...PAUSES, afterFold: 1000, rebuy: 10000 });
+  return doc;
+}
+
+test('кончились фишки: 10 секунд на докупку, раздача ждёт', () => {
+  const pauses = { ...PAUSES, afterFold: 1000, rebuy: 10000 };
+  const now = 1000000;
+  const doc = tableDoc({ a: 1000, b: 0, c: 500 }, now);
+  assert.equal(doc.rebuyUntil.b, now + 10000);
+  assert.equal(doc.rebuyUntil.a, undefined);
+  assert.equal(doc.nextHandAt, now + 1000);
+  // Пришло время раздачи, а b ещё решает - ждём его.
+  applyDue(doc, now + 1000);
+  scheduleTimers(doc, now + 1000, pauses);
+  assert.equal(doc.table.stage, 'handover');
+  assert.equal(doc.nextHandAt, now + 10050);
+  // Докупил на 4-й секунде - раздача почти сразу.
+  doc.table.rebuy('b', 1000);
+  scheduleTimers(doc, now + 4000, pauses);
+  assert.deepEqual(doc.rebuyUntil, {});
+  assert.equal(doc.nextHandAt, now + 4800);
+  applyDue(doc, now + 4800);
+  assert.equal(doc.table.stage, 'preflop');
+});
+
+test('не докупил за 10 секунд - становится зрителем, хозяин передаётся', () => {
+  const pauses = { ...PAUSES, afterFold: 1000, rebuy: 10000 };
+  const now = 2000000;
+  const doc = tableDoc({ a: 0, b: 1000 }, now);
+  assert.equal(doc.rebuyUntil.a, now + 10000);
+  // Вдвоём, один без фишек: раздача ждёт его решения.
+  assert.equal(doc.nextHandAt, now + 1000);
+  applyDue(doc, now + 1000);
+  scheduleTimers(doc, now + 1000, pauses);
+  applyDue(doc, now + 10000);
+  scheduleTimers(doc, now + 10000, pauses);
+  assert.equal(doc.table.playerById('a'), null);
+  assert.equal(doc.watchers.a.conn, 'conn_a');
+  assert.equal(doc.watchers.a.busted, true);
+  assert.equal(doc.live.a, undefined);
+  assert.equal(doc.hostId, 'b');
+  assert.deepEqual(doc.rebuyUntil, {});
+  assert.equal(doc.nextHandAt, 0); // один за столом - раздачи нет
+  // Боты не ждут: проигравшийся бот докупает сам.
+  const doc2 = tableDoc({ h: 1000, x: 0 }, now);
+  doc2.table.playerById('x').bot = { tight: 0.5, aggro: 0.5, bluff: 0.1 };
+  scheduleTimers(doc2, now, pauses);
+  assert.deepEqual(doc2.rebuyUntil, {});
+});
+
+test('докупка за столом: таймер, зритель, снова за стол', async () => {
+  const env = await startHub({ rebuy: 700 });
+  try {
+    const host = client(env.url, 'h');
+    await host.ready;
+    host.send({ type: 'create', tableName: 'Докупка', smallBlind: 10, bigBlind: 20, startStack: 1000, turnSeconds: 10 });
+    await waitFor(() => host.state, 'стол');
+    const code = host.state.code;
+    const g = client(env.url, 'g');
+    await g.ready;
+    g.send({ type: 'join', code });
+    await waitFor(() => g.state && g.state.players.length === 2, 'g сел');
+    const zero = (id) => env.hub.mutate(code, (doc) => {
+      doc.table.playerById(id).stack = 0;
+      return {};
+    });
+
+    // У g кончились фишки - видно время на докупку, у него и у других.
+    await zero('g_g');
+    await waitFor(() => g.state.rebuyMsLeft > 0, 'время на докупку');
+    assert.equal(g.state.rebuySeconds, 1);
+    assert.ok(host.state.rebuying.g_g > 0);
+    // Не докупил - смотрит игру.
+    await waitFor(() => g.state.watching === true, 'g стал зрителем', 3000);
+    assert.equal(g.state.bustedOut, true);
+    assert.equal(g.state.players.length, 1);
+    assert.deepEqual(host.state.watchers, ['g']);
+    assert.ok(host.state.log.some((l) => l.includes('не докупил')));
+    // Снова за стол - со стартовыми фишками со счёта.
+    g.send({ type: 'join', code, mode: 'seat' });
+    await waitFor(() => g.state && !g.state.watching && g.state.players.some((p) => p.id === 'g_g' && p.stack === 1000), 'g снова за столом');
+
+    // Хозяин докупает вовремя - остаётся за столом.
+    await zero('g_h');
+    await waitFor(() => host.state.rebuyMsLeft > 0, 'время у хозяина');
+    host.send({ type: 'rebuy' });
+    await waitFor(() => host.state.rebuyMsLeft === 0 && host.state.players.find((p) => p.id === 'g_h').stack === 1000, 'хозяин докупил');
+    await new Promise((r) => setTimeout(r, 1000));
+    assert.equal(host.state.watching, false);
+    assert.equal(host.state.players.length, 2);
+
+    // Сам решил смотреть - сразу зритель; с фишками так нельзя.
+    host.send({ type: 'spectate' });
+    await waitFor(() => host.last('error'), 'с фишками смотреть нельзя');
+    await zero('g_g');
+    await waitFor(() => g.state.rebuyMsLeft > 0, 'снова без фишек');
+    g.send({ type: 'spectate' });
+    await waitFor(() => g.state.watching === true, 'g смотрит по своему желанию');
+    assert.ok(host.state.log.some((l) => l.includes('встаёт из-за стола')));
+
+    // Хозяин проигрался и не докупил - управление у другого игрока.
+    g.send({ type: 'join', code, mode: 'seat' });
+    await waitFor(() => g.state && !g.state.watching && g.state.players.length === 2, 'g вернулся');
+    await zero('g_h');
+    await waitFor(() => host.state.watching === true, 'хозяин стал зрителем', 3000);
+    await waitFor(() => g.state.isHost === true, 'хозяин теперь g');
+    for (const c of [host, g]) {
       c.ws.close();
     }
   } finally {

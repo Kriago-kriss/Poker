@@ -13,6 +13,7 @@ import '../platform/bridge.dart';
 import 'card_widget.dart';
 import 'combos_sheet.dart';
 import 'design.dart';
+import 'festive.dart';
 import 'motion.dart';
 import 'profile_art.dart';
 import 'settings_screen.dart';
@@ -52,6 +53,9 @@ class _TableScreenState extends State<TableScreen> {
   // Вскрытие карт: до какого времени ждём, пока игроки сами откроют карты.
   int revealDeadline = 0;
   int revealTotalMs = 20000;
+  // Кончились фишки: до какого времени можно докупить (потом - в зрители).
+  int rebuyDeadline = 0;
+  int rebuyTotalMs = 10000;
 
   // Анимации: летящие фишки и смайлики над игроками.
   final List<_Flight> flights = [];
@@ -222,6 +226,15 @@ class _TableScreenState extends State<TableScreen> {
         !(prev != null && prev['stage'] == 'showdown')) {
       telegramHaptic('medium');
     }
+    // Кончились фишки - пошли 10 секунд на докупку.
+    int rebuyLeft = ((s['rebuyMsLeft'] ?? 0) as int);
+    if (rebuyLeft > 0 && (prev == null || ((prev['rebuyMsLeft'] ?? 0) as int) == 0)) {
+      telegramHaptic('heavy');
+    }
+    // Не докупил (или сам встал) - теперь смотрит игру.
+    if (s['bustedOut'] == true && prev != null && prev['watching'] != true) {
+      showMessage('Вы встали из-за стола и смотрите игру. Сесть снова — кнопкой внизу.');
+    }
 
     setState(() {
       animateChanges(prev, s);
@@ -239,6 +252,8 @@ class _TableScreenState extends State<TableScreen> {
       int revealLeft = ((s['revealMsLeft'] ?? 0) as int);
       revealDeadline = revealLeft > 0 ? now + revealLeft : 0;
       revealTotalMs = ((s['revealSeconds'] ?? 20) as int) * 1000;
+      rebuyDeadline = rebuyLeft > 0 ? now + rebuyLeft : 0;
+      rebuyTotalMs = max(1000, ((s['rebuySeconds'] ?? 10) as int) * 1000);
       state = s;
       actionsKey = newActionsKey;
       if (myNewTurn) {
@@ -1433,7 +1448,8 @@ class _TableScreenState extends State<TableScreen> {
       return 'отошёл';
     }
     if ((p['stack'] as int) == 0 && !(p['inHand'] == true && (betting || stage == 'showdown'))) {
-      return 'без фишек';
+      Map<String, dynamic>? rebuying = s['rebuying'] as Map<String, dynamic>?;
+      return rebuying != null && rebuying.containsKey(p['id']) ? 'докупает…' : 'без фишек';
     }
     if (p['allIn'] == true) {
       return 'Олл-ин';
@@ -1841,6 +1857,7 @@ class _TableScreenState extends State<TableScreen> {
     String code = (s['code'] ?? '').toString();
     String status;
     Widget? button;
+    bool busted = s['bustedOut'] == true;
     if (s['pending'] == true) {
       status = 'Вы заменили бота — сядете со следующей раздачи';
     } else if (free > 0) {
@@ -1870,7 +1887,8 @@ class _TableScreenState extends State<TableScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('Вы смотрите игру', style: TextStyle(color: d.text, fontSize: 16, fontWeight: FontWeight.w800)),
+                  Text(busted ? 'Фишки закончились' : 'Вы смотрите игру', style: TextStyle(color: d.text, fontSize: 16, fontWeight: FontWeight.w800)),
+                  if (busted) Text('Вы смотрите игру. Сядьте снова — фишки возьмутся со счёта.', style: TextStyle(color: d.textMuted, fontSize: 13)),
                   Text('$status · зрителей ${watchers.length}/$maxWatchers', style: TextStyle(color: d.textMuted, fontSize: 13)),
                 ],
               ),
@@ -1915,6 +1933,9 @@ class _TableScreenState extends State<TableScreen> {
     } else if (actions != null) {
       panel = buildActions(s, actions);
       panelKey = 'actions-${raiseOpen ? 'raise' : 'main'}';
+    } else if (rebuyDeadline > 0 && (me['stack'] as int) == 0) {
+      panel = buildRebuy(s);
+      panelKey = 'rebuy';
     } else {
       panel = buildIdle(s, me);
       panelKey = 'idle';
@@ -1976,6 +1997,94 @@ class _TableScreenState extends State<TableScreen> {
               },
             ),
           ),
+        ),
+      ],
+    );
+  }
+
+  // Кончились фишки: 10 секунд, чтобы докупить. Не успел - встаёшь из-за стола и смотришь.
+  Widget buildRebuy(Map<String, dynamic> s) {
+    PokerDesign d = designOf(context);
+    int startStack = (s['startStack'] ?? 0) as int;
+    const Color urgent = Color(0xFFFF5A4F);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        EveryFrame(builder: (context) {
+          int left = max(0, rebuyDeadline - DateTime.now().millisecondsSinceEpoch);
+          int seconds = (left / 1000).ceil();
+          bool hurry = left <= 3000;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.timer_outlined, size: 20, color: hurry ? urgent : d.accent2),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Фишки закончились — докупите, иначе станете зрителем',
+                      style: TextStyle(color: d.textMuted, fontSize: 14, height: 1.15),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '$seconds с',
+                    style: TextStyle(color: hurry ? urgent : d.text, fontSize: 20, fontWeight: FontWeight.w900, fontFeatures: const [FontFeature.tabularFigures()]),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 7),
+              LinearProgressIndicator(
+                value: (left / rebuyTotalMs).clamp(0.0, 1.0),
+                minHeight: 5,
+                borderRadius: BorderRadius.circular(3),
+                color: hurry ? urgent : d.accent2,
+                backgroundColor: const Color(0x33FFFFFF),
+              ),
+            ],
+          );
+        }),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: SecondaryButton(
+                label: 'Смотреть',
+                icon: Icons.visibility_outlined,
+                height: 54,
+                fontSize: 16,
+                onPressed: () {
+                  telegramHaptic('light');
+                  send({'type': 'spectate'});
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 3,
+              child: Pulse(
+                builder: (context, t) => Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [BoxShadow(color: d.accent.withAlpha((50 + 80 * t).round()), blurRadius: 8 + 10 * t)],
+                  ),
+                  child: AccentButton(
+                    label: startStack > 0 ? 'Докупить ${formatChips(startStack)}' : 'Докупить',
+                    height: 54,
+                    fontSize: 17,
+                    onPressed: () {
+                      telegramHaptic('medium');
+                      send({'type': 'rebuy'});
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -2368,6 +2477,17 @@ class TablePainter extends CustomPainter {
           ..strokeWidth = 1.5
           ..color = d.feltLine,
       );
+    }
+    if (d.festive) {
+      // «Новый год»: снежинки на сукне и гирлянда по бортику.
+      Paint flake = Paint()
+        ..color = const Color(0x22FFFFFF)
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round;
+      double r = felt.shortestSide * 0.09;
+      paintSnowflake(canvas, felt.center + Offset(-felt.width * 0.3, -felt.height * 0.12), r, flake);
+      paintSnowflake(canvas, felt.center + Offset(felt.width * 0.3, felt.height * 0.14), r * 0.8, flake);
+      paintGarland(canvas, outer.deflate(rimWidth / 2), bulbs: 26, size: max(2.6, rimWidth * 0.2));
     }
   }
 

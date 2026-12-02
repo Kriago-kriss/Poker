@@ -238,6 +238,7 @@ export async function accountHandler(req, res) {
       break;
     case 'promo':
       result = await accounts.redeemPromo(auth.userId, body.code);
+      extra.designs = result.designs || [];
       break;
     case 'bank':
       result = await accounts.bank(auth.userId, String(body.op || ''), body.cents);

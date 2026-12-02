@@ -1,7 +1,7 @@
 name: poker_friends
 description: "Покер с друзьями — Telegram Mini App (техасский холдем)"
 publish_to: 'none'
-version: 1.0.0+3
+version: 1.0.1+4
 
 environment:
   sdk: ^3.5.0

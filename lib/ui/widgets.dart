@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'design.dart';
+import 'festive.dart';
 
 // Общие элементы интерфейса, которые выглядят по-разному в каждом дизайне.
 
@@ -15,6 +16,25 @@ class ScreenBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     PokerDesign d = designOf(context);
+    if (d.festive) {
+      // «Новый год»: ночное небо и снег поверх всего экрана.
+      return Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [const Color(0xFF17396A), d.background, const Color(0xFF071427)],
+            stops: const [0, 0.55, 1],
+          ),
+        ),
+        child: Stack(
+          children: [
+            Positioned.fill(child: child),
+            const Positioned.fill(child: Snowfall()),
+          ],
+        ),
+      );
+    }
     if (d.fullFelt) {
       // «Релиз»: сукно с лёгкой фактурой на весь экран.
       return Container(
@@ -261,15 +281,35 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     PokerDesign d = designOf(context);
-    return Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: d.goldFrame ? const Color(0x55000000) : d.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: d.surfaceBorder, width: 1),
-      ),
-      child: child,
+    BoxDecoration decoration = BoxDecoration(
+      color: d.goldFrame ? const Color(0x55000000) : d.surface,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: d.surfaceBorder, width: 1),
     );
+    if (d.festive && padding.top >= 8) {
+      // «Новый год»: на плашке лежит снег.
+      return Container(
+        decoration: decoration,
+        child: Stack(
+          children: [
+            Padding(padding: padding, child: child),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: min(10, padding.top),
+              child: const IgnorePointer(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(19)),
+                  child: CustomPaint(painter: SnowCapPainter()),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return Container(padding: padding, decoration: decoration, child: child);
   }
 }
 
