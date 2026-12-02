@@ -163,22 +163,23 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
               const SizedBox(height: 18),
               Panel(
                 padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
-                child: SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: isPublic,
-                  activeThumbColor: d.goldFrame ? d.accentLight : d.accent,
-                  title: Text('Публичная комната', style: TextStyle(color: d.text, fontSize: 17, fontWeight: FontWeight.w800)),
-                  subtitle: Text(
-                    isPublic
-                        ? 'Стол виден всем во вкладке «Комнаты» — зайти может любой.'
-                        : 'Частный стол: зайти можно только по коду или приглашению.',
-                    style: TextStyle(color: d.textMuted, fontSize: 13),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: isPublic,
+                    activeThumbColor: d.goldFrame ? d.accentLight : d.accent,
+                    title: Text('Публичная комната', style: TextStyle(color: d.text, fontSize: 17, fontWeight: FontWeight.w800)),
+                    subtitle: Text(
+                      isPublic ? 'Стол виден всем во вкладке «Комнаты» — зайти может любой.' : 'Частный стол: зайти можно только по коду или приглашению.',
+                      style: TextStyle(color: d.textMuted, fontSize: 13),
+                    ),
+                    onChanged: (bool v) {
+                      setState(() {
+                        isPublic = v;
+                      });
+                    },
                   ),
-                  onChanged: (bool v) {
-                    setState(() {
-                      isPublic = v;
-                    });
-                  },
                 ),
               ),
               const SizedBox(height: 24),

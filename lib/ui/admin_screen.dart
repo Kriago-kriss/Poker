@@ -1965,7 +1965,10 @@ class _FrameEditScreenState extends State<FrameEditScreen> {
                         ),
                       ),
                   ]),
-                  SwitchListTile(contentPadding: EdgeInsets.zero, value: glow, title: Text('Свечение', style: TextStyle(color: d.text)), onChanged: (v) => setState(() => glow = v)),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(contentPadding: EdgeInsets.zero, value: glow, title: Text('Свечение', style: TextStyle(color: d.text)), onChanged: (v) => setState(() => glow = v)),
+                  ),
                   TextField(controller: emoji, onChanged: (v) => setState(() {}), style: TextStyle(color: d.text, fontSize: 22), decoration: const InputDecoration(labelText: 'Значок по кругу (эмодзи, например ❄ 🔥 ⭐)')),
                   Row(children: [
                     Text('Сколько значков: ${count.round()}', style: TextStyle(color: d.text)),
