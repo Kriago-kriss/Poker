@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import '../net/account.dart';
 import 'design.dart';
 
 // Всё, что рисует профиль игрока: звания, аватарки, рамки и смайлики.
@@ -348,6 +349,7 @@ class AvatarView extends StatelessWidget {
   final double size;
   final String frame;
   final bool dimmed;
+  final FrameItem? customFrame; // ещё не сохранённая рамка (предпросмотр в админке)
 
   const AvatarView({
     super.key,
@@ -356,6 +358,7 @@ class AvatarView extends StatelessWidget {
     required this.size,
     this.frame = 'none',
     this.dimmed = false,
+    this.customFrame,
   });
 
   @override
@@ -395,15 +398,33 @@ class AvatarView extends StatelessWidget {
               ),
       );
     }
+    FrameItem? custom = customFrame ?? (frame.startsWith('f_') ? currentCatalog.value.frame(frame) : null);
+    bool imageFrame = custom != null && custom.image.isNotEmpty;
     return Opacity(
       opacity: dimmed ? 0.5 : 1,
       child: SizedBox(
         width: size,
         height: size,
         child: Stack(
+          clipBehavior: Clip.none,
           children: [
             Positioned(left: ring, top: ring, width: inner, height: inner, child: face),
-            Positioned.fill(child: CustomPaint(painter: FramePainter(frame, ring, d.avatarRing))),
+            if (!imageFrame) Positioned.fill(child: CustomPaint(painter: FramePainter(customFrame != null ? 'f_preview' : frame, ring, d.avatarRing, custom: customFrame))),
+            // Рамка-картинка администратора: чуть больше аватарки.
+            if (imageFrame)
+              Positioned(
+                left: -size * 0.08,
+                top: -size * 0.08,
+                width: size * 1.16,
+                height: size * 1.16,
+                child: IgnorePointer(
+                  child: Image.network(
+                    Uri.base.resolve(custom.image).toString(),
+                    fit: BoxFit.contain,
+                    errorBuilder: (context, error, stack) => CustomPaint(painter: FramePainter('none', ring, d.avatarRing)),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -448,7 +469,8 @@ String frameTitle(String id) {
       return f.title;
     }
   }
-  return id;
+  FrameItem? custom = currentCatalog.value.frame(id);
+  return custom != null ? custom.name : id;
 }
 
 // Особые приписки (только от администратора).
@@ -466,21 +488,39 @@ const Map<String, String> specialTitles = {
 };
 
 // Приписка под именем: маленькая надпись в рамке.
+// Цвета приписок (их выбирает администратор).
+const Map<String, List<Color>> titleColors = {
+  'gold': [Color(0xFFFFD86B), Color(0xFFFF8A3D)],
+  'blue': [Color(0xFF9BE7FF), Color(0xFF7C8CFF)],
+  'pink': [Color(0xFFFFB3D9), Color(0xFFFF4D8D)],
+  'green': [Color(0xFFB8F28C), Color(0xFF2FBF71)],
+  'purple': [Color(0xFFD7B8FF), Color(0xFF8C5BFF)],
+  'red': [Color(0xFFFF9A8A), Color(0xFFE53935)],
+  'silver': [Color(0xFFFFFFFF), Color(0xFF9AA4B2)],
+  'fire': [Color(0xFFFFE066), Color(0xFFFF3D00)],
+};
+
+const Map<String, String> titleColorNames = {
+  'gold': 'Золото', 'blue': 'Лёд', 'pink': 'Розовый', 'green': 'Изумруд',
+  'purple': 'Аметист', 'red': 'Рубин', 'silver': 'Серебро', 'fire': 'Огонь',
+};
+
+Color titleTextColor(String color) => (titleColors[color] ?? titleColors['blue']!).first;
+
 class TitleChip extends StatelessWidget {
   final String text;
   final double fontSize;
   final bool special;
+  final String color; // gold, blue, pink... ('' - по special)
 
-  const TitleChip({super.key, required this.text, this.fontSize = 12, this.special = false});
+  const TitleChip({super.key, required this.text, this.fontSize = 12, this.special = false, this.color = ''});
 
   @override
   Widget build(BuildContext context) {
     if (text.isEmpty) {
       return const SizedBox.shrink();
     }
-    List<Color> colors = special
-        ? const [Color(0xFFFFD86B), Color(0xFFFF8A3D)]
-        : const [Color(0xFF9BE7FF), Color(0xFF7C8CFF)];
+    List<Color> colors = titleColors[color] ?? (special ? titleColors['gold']! : titleColors['blue']!);
     return Container(
       padding: EdgeInsets.symmetric(horizontal: fontSize * 0.6, vertical: fontSize * 0.12),
       decoration: BoxDecoration(
@@ -503,12 +543,21 @@ class TitleChip extends StatelessWidget {
 
 bool isSpecialTitleText(String text) => specialTitles.containsValue(text);
 
+// Все особые рамки: встроенные и созданные администратором.
+List<FrameInfo> allGrantFrames() {
+  return [
+    ...grantFrames,
+    for (FrameItem f in currentCatalog.value.frames) FrameInfo(f.id, f.name, 1, grant: true),
+  ];
+}
+
 class FramePainter extends CustomPainter {
   final String frame;
   final double width;
   final Color plain; // цвет тонкого кольца без рамки
+  final FrameItem? custom;
 
-  FramePainter(this.frame, this.width, this.plain);
+  FramePainter(this.frame, this.width, this.plain, {this.custom});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -559,6 +608,10 @@ class FramePainter extends CustomPainter {
         _paintSpring(canvas, c, r, box);
         return;
       default:
+        if (frame.startsWith('f_')) {
+          _paintCustom(canvas, c, r, box);
+          return;
+        }
         int rank = int.tryParse(frame.replaceFirst('rank', '')) ?? 0;
         RankStyle s = rankStyles[rank.clamp(0, rankStyles.length - 1)];
         p.shader = SweepGradient(colors: sweep([s.light, s.dark, s.light, s.dark])).createShader(box);
@@ -587,6 +640,52 @@ class FramePainter extends CustomPainter {
         return;
     }
     canvas.drawCircle(c, r, p);
+  }
+
+  // Рамка, которую придумал администратор: цвета, свечение и значки по кругу.
+  void _paintCustom(Canvas canvas, Offset c, double r, Rect box) {
+    FrameItem? f = custom ?? currentCatalog.value.frame(frame);
+    if (f == null) {
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = width * 0.6
+          ..color = plain.withAlpha(140),
+      );
+      return;
+    }
+    List<Color> colors = [for (String h in f.colors) parseHexColor(h)];
+    if (colors.isEmpty) {
+      colors = const [Color(0xFFFFD86B), Color(0xFFB8860B)];
+    }
+    if (colors.length == 1) {
+      colors = [colors.first, Color.lerp(colors.first, const Color(0xFF000000), 0.35)!];
+    }
+    if (f.glow) {
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = width * 1.6
+          ..color = colors.first.withAlpha(110)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, width * 0.8),
+      );
+    }
+    canvas.drawCircle(c, r, _ring(box, colors, k: 1.05));
+    if (f.emoji.isNotEmpty && f.count > 0) {
+      for (int i = 0; i < f.count; i++) {
+        double a = -pi / 2 + i * 2 * pi / f.count;
+        Offset g = _at(c, r, a);
+        TextPainter tp = TextPainter(
+          text: TextSpan(text: f.emoji, style: TextStyle(fontSize: width * 1.25, height: 1)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, g - Offset(tp.width / 2, tp.height / 2));
+      }
+    }
   }
 
   Paint _ring(Rect box, List<Color> colors, {double k = 1}) {
@@ -789,7 +888,7 @@ class FramePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant FramePainter oldDelegate) {
-    return oldDelegate.frame != frame || oldDelegate.width != width || oldDelegate.plain != plain;
+    return oldDelegate.frame != frame || oldDelegate.width != width || oldDelegate.plain != plain || custom != null || frame.startsWith('f_');
   }
 }
 
@@ -953,4 +1052,14 @@ String formatChips(int value) {
     result += digits[i];
   }
   return value < 0 ? '−$result' : result;
+}
+
+
+Color parseHexColor(String hex) {
+  String h = hex.replaceFirst('#', '');
+  int? v = int.tryParse(h, radix: 16);
+  if (v == null || h.length != 6) {
+    return const Color(0xFFFFD86B);
+  }
+  return Color(0xFF000000 | v);
 }

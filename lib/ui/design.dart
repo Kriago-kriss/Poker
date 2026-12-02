@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'motion.dart';
 
-// Оформление приложения. Есть два дизайна: «Неон» и «Классика».
+// Оформление приложения. Три дизайна: «Неон», «Классика» и «Релиз».
 // Все цвета и шрифты берутся отсюда, поэтому дизайн меняется сразу во всём приложении.
 class PokerDesign extends ThemeExtension<PokerDesign> {
   final String id;
@@ -46,6 +46,11 @@ class PokerDesign extends ThemeExtension<PokerDesign> {
   final List<String> fontFallback;
   final bool goldFrame; // тонкая золотая рамка вокруг экрана
   final bool serifTitles;
+  // «Релиз»: сукно на весь экран, белая панель ходов внизу, крупные индексы карт.
+  final bool fullFelt;
+  final bool lightActionBar;
+  final bool bigIndexCards;
+  final Color? comboHighlight; // обводка карт комбинации
 
   const PokerDesign({
     required this.id,
@@ -83,6 +88,10 @@ class PokerDesign extends ThemeExtension<PokerDesign> {
     required this.fontFallback,
     required this.goldFrame,
     required this.serifTitles,
+    this.fullFelt = false,
+    this.lightActionBar = false,
+    this.bigIndexCards = false,
+    this.comboHighlight,
   });
 
   @override
@@ -187,7 +196,51 @@ const PokerDesign classicDesign = PokerDesign(
   serifTitles: true,
 );
 
-const List<PokerDesign> allDesigns = [neonDesign, classicDesign];
+// Дизайн 3 «Релиз» (в честь версии 1.0): синее сукно на весь экран, белые карты
+// с крупными индексами, белая панель «Пас / Колл / Рейз» внизу, жёлтая обводка комбинаций.
+const PokerDesign releaseDesign = PokerDesign(
+  id: 'release',
+  title: 'Релиз',
+  background: Color(0xFF4A6B91),
+  surface: Color(0xFF3D5A7D),
+  surfaceBorder: Color(0x55FFFFFF),
+  accent: Color(0xFFFFFFFF),
+  accentLight: Color(0xFFFFFFFF),
+  onAccent: Color(0xFFD9443A),
+  accent2: Color(0xFFFFD54A),
+  text: Color(0xFFFFFFFF),
+  textMuted: Color(0xFFC9D6E6),
+  ready: Color(0xFF7CE38B),
+  felt: Color(0xFF52739A),
+  feltLine: Color(0x00000000),
+  rimOuter: Color(0xFF52739A),
+  rimInner: Color(0xFF52739A),
+  cardFace: Color(0xFFFFFFFF),
+  cardRed: Color(0xFFE0322F),
+  cardBlack: Color(0xFF1C1C1C),
+  cardBlue: Color(0xFF2867D8),
+  cardGreen: Color(0xFF2E9E44),
+  cardBack: Color(0xFFE0322F),
+  cardBackLine: Color(0xFFFFFFFF),
+  foldButton: Color(0xFFFFFFFF),
+  onFoldButton: Color(0xFFD9443A),
+  callButton: Color(0xFFFFFFFF),
+  onCallButton: Color(0xFFD9443A),
+  chipColors: [Color(0xFF45B4F0), Color(0xFFFFFFFF)],
+  avatarColors: [Color(0xFF2B4466), Color(0xFF6C8DB5), Color(0xFF8FB3DB)],
+  avatarText: Color(0xFFFFFFFF),
+  avatarRing: Color(0xFFFFFFFF),
+  fontFamily: 'Roboto',
+  fontFallback: ['PokerSymbols'],
+  goldFrame: false,
+  serifTitles: false,
+  fullFelt: true,
+  lightActionBar: true,
+  bigIndexCards: true,
+  comboHighlight: Color(0xFFF5C518),
+);
+
+const List<PokerDesign> allDesigns = [neonDesign, classicDesign, releaseDesign];
 
 PokerDesign designById(String id) {
   for (PokerDesign d in allDesigns) {

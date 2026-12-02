@@ -90,7 +90,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     List<Widget> tiles = [];
     for (PokerDesign design in allDesigns) {
       if (tiles.isNotEmpty) {
-        tiles.add(const SizedBox(width: 14));
+        tiles.add(const SizedBox(width: 8));
       }
       tiles.add(Expanded(
         child: DesignPreview(
@@ -248,7 +248,7 @@ class DesignPreview extends StatelessWidget {
         ),
         child: Container(
           height: 250,
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
             color: design.background,
             borderRadius: BorderRadius.circular(18),
@@ -292,13 +292,19 @@ class DesignPreview extends StatelessWidget {
                   gradient: buttonGradient,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Text(
-                  'Создать стол',
-                  style: TextStyle(
-                    color: design.onAccent,
-                    fontWeight: FontWeight.w800,
-                    fontFamily: design.fontFamily,
-                    fontFamilyFallback: design.fontFallback,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      'Создать стол',
+                      style: TextStyle(
+                        color: design.onAccent,
+                        fontWeight: FontWeight.w800,
+                        fontFamily: design.fontFamily,
+                        fontFamilyFallback: design.fontFallback,
+                      ),
+                    ),
                   ),
                 ),
               ),

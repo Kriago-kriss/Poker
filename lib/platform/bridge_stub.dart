@@ -48,6 +48,6 @@ Future<String?> httpPostJson(String url, String body) async {
 }
 
 // На компьютере в тестах выбора фото нет.
-Future<String?> pickImageDataUrl(int size) async {
+Future<String?> pickImageDataUrl(int size, {bool png = false}) async {
   return null;
 }

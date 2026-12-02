@@ -1,6 +1,8 @@
-// Аккаунты игроков: фишки на счету, бонус раз в 4 часа, статистика, звания, аватарка и рамка,
-// приписки и достижения, промокоды и права администратора.
+// Аккаунты игроков: фишки и доллары, банк с накоплениями, бонусы, статистика, звания,
+// аватарки, рамки, приписки, достижения, колоды, промокоды и права администратора.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { avatarUrl, Catalog, findAvatar, findFrame, findTitle, mediaKey } from './catalog.js';
+import { CARD_CODES, countCards, DECKS, EMPTY_CARDS, isCollectible } from './decks.js';
 
 // Аккаунт хранится в базе одним документом с версией (как стол), поэтому две копии сервера
 // не затрут изменения друг друга.
@@ -57,12 +59,50 @@ export function levelInfo(xp) {
   };
 }
 
+// ------------------------------------------------------------ деньги
+
+export const CHIPS_PER_CENT = 10; // 1 доллар = 1000 фишек, 1 цент = 10 фишек
+export const SAVINGS_DAILY_RATE = 0.001; // с каждой 1000 $ на накоплениях - 1 $ в день
+const DAY_MS = 24 * 3600 * 1000;
+
+// Ежедневная награда за вход: 7 дней подряд, потом заново.
+export const DAILY_REWARDS = [1000, 2000, 1000, 1500, 5000, 1000, 7000];
+
+// Дни считаем по московскому времени.
+export function moscowDay(now) {
+  return new Date(now + 3 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function prevDay(day) {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+// Проценты на накоплениях капают по времени - и когда игрок не в игре.
+function accrueSavings(acc, now) {
+  if (acc.savings > 0 && now > acc.savingsAt) {
+    const gain = (acc.savings * SAVINGS_DAILY_RATE * (now - acc.savingsAt)) / DAY_MS + acc.savingsFrac;
+    const whole = Math.floor(gain);
+    acc.savings += whole;
+    acc.savingsFrac = gain - whole;
+  }
+  acc.savingsAt = now;
+}
+
+export function formatUsd(cents) {
+  const sign = cents < 0 ? '-' : '';
+  const v = Math.abs(cents);
+  return `${sign}$${Math.floor(v / 100)}.${String(v % 100).padStart(2, '0')}`;
+}
+
 // ------------------------------------------------------------ аватарки и рамки
 
 export const AVATAR_COUNT = 24;
 
 // Рамки. «Без рамки» есть у всех; рамки рангов открываются с рангом; остальные - особые:
-// их выдаёт администратор (по ID игрока или через промокод).
+// их выдаёт администратор (по ID игрока, через промокод или кейс). Свои рамки администратора
+// (id с «f_») лежат в каталоге и тоже особые.
 export const GRANT_FRAMES = ['gold', 'silver', 'neon', 'ocean', 'rose', 'newyear', 'halloween', 'valentine', 'cosmos', 'spring'];
 export const FRAMES = [{ id: 'none', level: 1 }];
 for (let rank = 0; rank < RANK_COUNT; rank++) {
@@ -72,23 +112,13 @@ for (const id of GRANT_FRAMES) {
   FRAMES.push({ id, grant: true });
 }
 
-// ------------------------------------------------------------ приписки (титулы)
+export function isGrantFrame(cat, id) {
+  return GRANT_FRAMES.includes(id) || findFrame(cat, id) !== null;
+}
 
-// Особые приписки - только от администратора.
-export const SPECIAL_TITLES = [
-  { id: 'vash', text: 'Ващ-Ващ' },
-  { id: 'dron', text: 'Дрон' },
-  { id: 'vocal', text: 'Куратор Вокала' },
-  { id: 'stasyan', text: 'Это Стасян' },
-  { id: 'alko', text: 'Алкоголик' },
-  { id: 'random', text: 'Рандомный тип' },
-  { id: 'dem', text: 'Тот самый дем' },
-  { id: 'temtem', text: 'Тём-Тём' },
-  { id: 'normal', text: 'Нооормааальнооо' },
-  { id: 'buhnem', text: 'Чё бухнем' },
-];
+// ------------------------------------------------------------ приписки и достижения
 
-// Приписки-достижения: открываются сами.
+// Приписки-достижения: открываются сами (администратор может выдать или забрать).
 export const ACHIEVEMENTS = [
   { id: 'novice', text: 'Новичок', desc: 'Сыграть первую раздачу', goal: 1, value: (a) => a.hands },
   { id: 'lucky', text: 'Счастливчик', desc: 'Выиграть 10 раздач', goal: 10, value: (a) => a.wins },
@@ -104,6 +134,9 @@ export const ACHIEVEMENTS = [
   { id: 'royal', text: 'Королевская Удача', desc: 'Выиграть с роял-флешем', goal: 1, value: (a) => a.ach.royal },
   { id: 'highroller', text: 'Хайроллер', desc: 'Выиграть банк в 100 000 фишек', goal: 100000, value: (a) => a.ach.bigPot },
   { id: 'millionaire', text: 'Миллионер', desc: 'Накопить 1 000 000 фишек на счету', goal: 1000000, value: (a) => a.balance },
+  { id: 'banker', text: 'Банкир', desc: 'Положить на накопления 1000 $', goal: 100000, value: (a) => a.savings },
+  { id: 'opener', text: 'Охотник за кейсами', desc: 'Открыть 25 кейсов', goal: 25, value: (a) => a.ach.cases },
+  { id: 'collector', text: 'Коллекционер', desc: 'Собрать колоду из 52 карт', goal: 1, value: (a) => a.built.length },
   { id: 'officer', text: 'Офицер', desc: 'Дослужиться до младшего лейтенанта', goal: 9, value: (a) => levelInfo(a.xp).level },
   { id: 'general', text: 'Генерал', desc: 'Дослужиться до генерал-майора', goal: 16, value: (a) => levelInfo(a.xp).level },
   { id: 'marshal', text: 'Маршал', desc: 'Дослужиться до маршала', goal: 20, value: (a) => levelInfo(a.xp).level },
@@ -111,24 +144,26 @@ export const ACHIEVEMENTS = [
 ];
 
 // Открыть достижения, которые уже заработаны (открытые не закрываются).
+// Достижение, которое забрал администратор, само больше не открывается.
 function refreshAchievements(acc) {
   for (const a of ACHIEVEMENTS) {
-    if (!acc.unlocked.includes(a.id) && a.value(acc) >= a.goal) {
+    if (!acc.unlocked.includes(a.id) && !acc.achRevoked.includes(a.id) && a.value(acc) >= a.goal) {
       acc.unlocked.push(a.id);
     }
   }
 }
 
-export function titleText(acc) {
+// Выбранная приписка: { text, color } или пустая.
+export function titleOf(acc, cat) {
   if (!acc.title) {
-    return '';
+    return { text: '', color: '' };
   }
-  const special = SPECIAL_TITLES.find((t) => t.id === acc.title);
-  if (special) {
-    return acc.titles.includes(special.id) ? special.text : '';
+  const t = findTitle(cat, acc.title);
+  if (t) {
+    return acc.titles.includes(t.id) ? { text: t.text, color: t.color } : { text: '', color: '' };
   }
-  const ach = ACHIEVEMENTS.find((t) => t.id === acc.title);
-  return ach && acc.unlocked.includes(ach.id) ? ach.text : '';
+  const ach = ACHIEVEMENTS.find((x) => x.id === acc.title);
+  return ach && acc.unlocked.includes(ach.id) ? { text: ach.text, color: 'blue' } : { text: '', color: '' };
 }
 
 function hashCode(text) {
@@ -139,10 +174,16 @@ function hashCode(text) {
   return Math.abs(h);
 }
 
-// Аватарка для стола: своё фото из галереи, фото из Telegram или встроенная картинка.
-export function tableAvatar(acc) {
+// Аватарка для стола: своё фото, аватарка из каталога, встроенная картинка или фото из Telegram.
+export function tableAvatar(acc, cat) {
   if (acc.avatar === 'photo' && acc.photoV) {
     return `api/avatar?u=${acc.id}&p=${acc.photoV}`;
+  }
+  if (acc.avatar && acc.avatar.startsWith('av:')) {
+    const item = findAvatar(cat, acc.avatar.substring(3));
+    if (item && (item.free || acc.avatars.includes(item.id))) {
+      return avatarUrl(item);
+    }
   }
   if (acc.avatar && acc.avatar.startsWith('icon:')) {
     return acc.avatar;
@@ -154,10 +195,10 @@ export function tableAvatar(acc) {
 }
 
 // Рамка, которую сейчас можно показывать (особую рамку могли забрать).
-export function frameOf(acc) {
+export function frameOf(acc, cat) {
   const f = FRAMES.find((x) => x.id === acc.frame);
   if (!f) {
-    return 'none';
+    return findFrame(cat, acc.frame) && acc.frames.includes(acc.frame) ? acc.frame : 'none';
   }
   if (f.grant && !acc.frames.includes(f.id)) {
     return 'none';
@@ -166,6 +207,11 @@ export function frameOf(acc) {
     return 'none';
   }
   return f.id;
+}
+
+// Колода, с которой игрок садится за стол.
+export function deckOf(acc) {
+  return acc.deck !== 'classic' && acc.built.includes(acc.deck) ? acc.deck : 'classic';
 }
 
 // ------------------------------------------------------------ аккаунт
@@ -214,7 +260,7 @@ function newAccount(userId, name, now, startBalance) {
     net: 0, // выиграно минус проиграно
     xp: 0, // опыт: растёт вместе с лучшим чистым выигрышем, от него зависит звание
     peak: 0, // лучший чистый выигрыш
-    avatar: '', // '' - по умолчанию, 'tg' - фото из Telegram, 'photo' - своё фото, 'icon:N' - встроенная
+    avatar: '', // '' - по умолчанию, 'tg', 'photo', 'icon:N', 'av:ID' - из каталога
     frame: 'none',
     photo: '', // фото из Telegram
     tables: {}, // фишки за столами: код -> { stack, at }
@@ -228,24 +274,54 @@ function upgrade(acc) {
   acc.titles = acc.titles || []; // выданные особые приписки
   acc.title = acc.title || ''; // выбранная приписка
   acc.unlocked = acc.unlocked || []; // открытые достижения
-  acc.ach = { foldWins: 0, allInWins: 0, flush: 0, fullHouse: 0, quads: 0, straightFlush: 0, royal: 0, bigPot: 0, ...(acc.ach || {}) };
+  acc.achRevoked = acc.achRevoked || []; // достижения, которые забрал администратор
+  acc.ach = { foldWins: 0, allInWins: 0, flush: 0, fullHouse: 0, quads: 0, straightFlush: 0, royal: 0, bigPot: 0, cases: 0, ...(acc.ach || {}) };
   acc.isAdmin = acc.isAdmin === true;
   acc.photoV = acc.photoV || '';
   acc.pid = acc.pid || 0;
   if (acc.peak === undefined) {
     acc.peak = Math.max(0, acc.xp); // лучший чистый выигрыш; звание растёт, когда он растёт
   }
+  acc.usd = acc.usd || 0; // доллары в центах
+  acc.savings = acc.savings || 0; // накопления в центах
+  acc.savingsAt = acc.savingsAt || Date.now();
+  acc.savingsFrac = acc.savingsFrac || 0; // доли цента
+  acc.daily = acc.daily || { day: -1, last: '' };
+  acc.avatars = acc.avatars || []; // аватарки из каталога, которые выданы
+  acc.cards = acc.cards || {}; // колода -> строка из 52 «0»/«1»
+  acc.built = acc.built || []; // собранные колоды
+  acc.deck = acc.deck || 'classic'; // колода, которая используется
+  acc.pity = acc.pity || {}; // кейс -> открытий подряд без новой карты
+  acc.promos = acc.promos || []; // какие промокоды уже вводил
+  acc.newsSeen = acc.newsSeen || 0;
   return acc;
 }
 
+function dailyInfo(acc, now) {
+  const today = moscowDay(now);
+  const claimed = acc.daily.last === today;
+  let day;
+  if (claimed) {
+    day = acc.daily.day;
+  } else {
+    day = acc.daily.last === prevDay(today) ? (acc.daily.day + 1) % DAILY_REWARDS.length : 0;
+  }
+  return { rewards: DAILY_REWARDS, day, claimed };
+}
+
 // То, что видит сам игрок.
-export function publicAccount(acc, now = Date.now()) {
+export function publicAccount(acc, cat, now = Date.now()) {
   upgrade(acc);
   let atTables = 0;
   for (const entry of Object.values(acc.tables || {})) {
     atTables += entry.stack;
   }
+  // Накопления показываем с процентами на эту секунду.
+  const projected = { savings: acc.savings, savingsAt: acc.savingsAt, savingsFrac: acc.savingsFrac };
+  accrueSavings(projected, now);
   const nextBonusAt = acc.bonusAt + BONUS_INTERVAL_MS;
+  const title = titleOf(acc, cat);
+  const ownedTitles = acc.titles.filter((id) => findTitle(cat, id));
   return {
     id: acc.id,
     pid: acc.pid,
@@ -253,35 +329,54 @@ export function publicAccount(acc, now = Date.now()) {
     isAdmin: acc.isAdmin,
     balance: acc.balance,
     atTables,
+    usd: acc.usd,
+    savings: projected.savings,
+    savingsFrac: projected.savingsFrac,
+    savingsPerDay: projected.savings * SAVINGS_DAILY_RATE, // центов в день
+    serverTime: now,
     bonusAmount: BONUS_AMOUNT,
     bonusReady: now >= nextBonusAt,
     bonusInMs: Math.max(0, nextBonusAt - now),
+    daily: dailyInfo(acc, now),
     stats: { hands: acc.hands, wins: acc.wins, won: acc.won, lost: acc.lost, net: acc.net },
     level: levelInfo(acc.xp),
-    avatar: tableAvatar(acc),
+    avatar: tableAvatar(acc, cat),
     avatarChoice: acc.avatar || (acc.photo ? 'tg' : ''),
     hasPhoto: acc.photo !== '',
     customPhoto: acc.photoV ? `api/avatar?u=${acc.id}&p=${acc.photoV}` : '',
-    frame: frameOf(acc),
-    frames: acc.frames,
+    avatars: acc.avatars.filter((id) => findAvatar(cat, id)),
+    frame: frameOf(acc, cat),
+    frames: acc.frames.filter((id) => isGrantFrame(cat, id)),
     title: acc.title,
-    titleText: titleText(acc),
-    titles: acc.titles,
+    titleText: title.text,
+    titleColor: title.color,
+    titles: ownedTitles,
     achievements: ACHIEVEMENTS.map((a) => ({
       id: a.id,
       text: a.text,
       desc: a.desc,
       goal: a.goal,
-      value: Math.min(a.goal, a.value(acc)),
+      value: Math.max(0, Math.min(a.goal, a.value(acc))),
       unlocked: acc.unlocked.includes(a.id),
     })),
+    decks: DECKS.map((d) => ({
+      id: d.id,
+      name: d.name,
+      free: d.free === true,
+      count: d.free ? 52 : countCards(acc.cards[d.id]),
+      built: d.free === true || acc.built.includes(d.id),
+      cards: d.free ? '' : acc.cards[d.id] || EMPTY_CARDS,
+    })),
+    deck: deckOf(acc),
+    newsSeen: acc.newsSeen,
   };
 }
 
 // Что видит администратор об игроке.
-export function adminAccount(acc) {
-  const pub = publicAccount(acc);
+export function adminAccount(acc, cat) {
+  const pub = publicAccount(acc, cat);
   pub.lastSeen = acc.seenAt || acc.createdAt || 0;
+  pub.achRevoked = acc.achRevoked;
   return pub;
 }
 
@@ -289,6 +384,11 @@ export class Accounts {
   constructor(store, { startBalance = START_BALANCE } = {}) {
     this.store = store;
     this.startBalance = startBalance; // для проверок можно дать больше
+    this.catalogs = new Catalog(store);
+  }
+
+  catalog(fresh = false) {
+    return this.catalogs.load(fresh);
   }
 
   async get(userId) {
@@ -319,6 +419,7 @@ export class Accounts {
       } else {
         return { missing: true };
       }
+      accrueSavings(acc, now);
       const result = fn(acc, now) || {};
       if (result.noWrite && cur) {
         return { ...result, account: acc };
@@ -339,7 +440,14 @@ export class Accounts {
     const existing = await this.get(userId);
     let pid = existing ? existing.pid : 0;
     if (!pid) {
-      pid = PID_START + (await this.store.incr('poker:seq:pid'));
+      // Номер, который не занят (администратор мог вручную выдать кому-то такой ID).
+      for (let attempt = 0; attempt < 50; attempt++) {
+        const candidate = PID_START + (await this.store.incr('poker:seq:pid'));
+        if (await this.store.setNX(pidKey(candidate), userId)) {
+          pid = candidate;
+          break;
+        }
+      }
     }
     const r = await this.mutate(userId, (acc, now) => {
       acc.name = name;
@@ -348,9 +456,6 @@ export class Accounts {
       acc.seenAt = now;
       return {};
     }, { name });
-    if (!existing || !existing.pid) {
-      await this.store.set(pidKey(r.account.pid), userId);
-    }
     return r.account;
   }
 
@@ -467,7 +572,63 @@ export class Accounts {
     });
   }
 
+  // Награда за вход: раз в день; пропустил день - серия начинается заново.
+  async claimDaily(userId) {
+    return this.mutate(userId, (acc, now) => {
+      const info = dailyInfo(acc, now);
+      if (info.claimed) {
+        return { noWrite: true, already: true };
+      }
+      const amount = DAILY_REWARDS[info.day];
+      acc.balance += amount;
+      acc.daily = { day: info.day, last: moscowDay(now) };
+      return { claimed: amount, dailyDay: info.day };
+    });
+  }
+
+  // Банк. Все суммы в центах.
+  //   buy - купить доллары за фишки, sell - продать доллары за фишки,
+  //   deposit - положить на накопления, withdraw - снять с накоплений.
+  async bank(userId, op, cents) {
+    const n = Math.floor(Number(cents));
+    if (!(n > 0) || n > 1e13) {
+      return { error: 'Введите сумму' };
+    }
+    return this.mutate(userId, (acc) => {
+      if (op === 'buy') {
+        const chips = n * CHIPS_PER_CENT;
+        if (acc.balance < chips) {
+          return { noWrite: true, error: 'Не хватает фишек' };
+        }
+        acc.balance -= chips;
+        acc.usd += n;
+      } else if (op === 'sell') {
+        if (acc.usd < n) {
+          return { noWrite: true, error: 'Не хватает долларов' };
+        }
+        acc.usd -= n;
+        acc.balance += n * CHIPS_PER_CENT;
+      } else if (op === 'deposit') {
+        if (acc.usd < n) {
+          return { noWrite: true, error: 'Не хватает долларов' };
+        }
+        acc.usd -= n;
+        acc.savings += n;
+      } else if (op === 'withdraw') {
+        if (acc.savings < n) {
+          return { noWrite: true, error: 'На накоплениях меньше' };
+        }
+        acc.savings -= n;
+        acc.usd += n;
+      } else {
+        return { noWrite: true, error: 'Неизвестная операция' };
+      }
+      return { done: true };
+    });
+  }
+
   async setProfile(userId, { avatar, frame, title } = {}) {
+    const cat = await this.catalog();
     return this.mutate(userId, (acc) => {
       const level = levelInfo(acc.xp).level;
       if (avatar !== undefined) {
@@ -478,19 +639,29 @@ export class Accounts {
           acc.avatar = 'photo';
         } else if (m && Number(m[1]) < AVATAR_COUNT) {
           acc.avatar = avatar;
+        } else if (avatar.startsWith('av:')) {
+          const item = findAvatar(cat, avatar.substring(3));
+          if (!item) {
+            return { noWrite: true, error: 'Такой аватарки нет' };
+          }
+          if (!item.free && !acc.avatars.includes(item.id)) {
+            return { noWrite: true, error: 'Эту аватарку можно получить в кейсе или по промокоду' };
+          }
+          acc.avatar = avatar;
         } else {
           return { noWrite: true, error: 'Такой аватарки нет' };
         }
       }
       if (frame !== undefined) {
         const f = FRAMES.find((x) => x.id === frame);
-        if (!f) {
+        const custom = findFrame(cat, frame);
+        if (!f && !custom) {
           return { noWrite: true, error: 'Такой рамки нет' };
         }
-        if (f.grant && !acc.frames.includes(f.id)) {
-          return { noWrite: true, error: 'Эту рамку можно получить только по промокоду' };
+        if ((custom || f.grant) && !acc.frames.includes(frame)) {
+          return { noWrite: true, error: 'Эту рамку можно получить в кейсе или по промокоду' };
         }
-        if (f.level && level < f.level) {
+        if (f && f.level && level < f.level) {
           return { noWrite: true, error: 'Эта рамка откроется с новым рангом' };
         }
         acc.frame = frame;
@@ -498,9 +669,9 @@ export class Accounts {
       if (title !== undefined) {
         if (title === '') {
           acc.title = '';
-        } else if (SPECIAL_TITLES.some((t) => t.id === title)) {
+        } else if (findTitle(cat, title)) {
           if (!acc.titles.includes(title)) {
-            return { noWrite: true, error: 'Эта приписка выдаётся только по промокоду' };
+            return { noWrite: true, error: 'Эта приписка выдаётся в кейсе или по промокоду' };
           }
           acc.title = title;
         } else if (ACHIEVEMENTS.some((t) => t.id === title)) {
@@ -534,7 +705,45 @@ export class Accounts {
     });
   }
 
+  // Колода: собрать (когда есть все 52 карты) и использовать.
+  async deckAction(userId, op, deck) {
+    return this.mutate(userId, (acc) => {
+      if (op === 'build') {
+        if (!isCollectible(deck)) {
+          return { noWrite: true, error: 'Такой колоды нет' };
+        }
+        if (acc.built.includes(deck)) {
+          return { noWrite: true, error: 'Колода уже собрана' };
+        }
+        if (countCards(acc.cards[deck]) < 52) {
+          return { noWrite: true, error: 'Нужны все 52 карты' };
+        }
+        acc.built.push(deck);
+        return { built: true };
+      }
+      if (op === 'use') {
+        if (deck !== 'classic' && !acc.built.includes(deck)) {
+          return { noWrite: true, error: 'Сначала соберите колоду' };
+        }
+        acc.deck = deck;
+        return {};
+      }
+      return { noWrite: true, error: 'Неизвестное действие' };
+    });
+  }
+
+  async markNewsSeen(userId, at) {
+    return this.mutate(userId, (acc) => {
+      if (acc.newsSeen >= at) {
+        return { noWrite: true };
+      }
+      acc.newsSeen = at;
+      return {};
+    });
+  }
+
   // Ввести промокод. Особый код делает игрока администратором.
+  // Один и тот же промокод на одном аккаунте - только один раз (даже если его создали заново).
   async redeemPromo(userId, rawCode) {
     const text = String(rawCode || '').trim();
     if (text && isAdminCode(text)) {
@@ -548,6 +757,10 @@ export class Accounts {
     if (!code) {
       return { error: 'Введите промокод' };
     }
+    const acc0 = await this.get(userId);
+    if (acc0 && acc0.promos.includes(code)) {
+      return { error: 'Вы уже вводили этот промокод' };
+    }
     const key = promoKey(code);
     let promo = null;
     for (let attempt = 0; ; attempt++) {
@@ -555,14 +768,20 @@ export class Accounts {
       if (!cur) {
         return { error: 'Такого промокода нет' };
       }
-      promo = JSON.parse(cur.text);
+      promo = upgradePromo(JSON.parse(cur.text));
+      if (promoExpired(promo, Date.now())) {
+        await this.store.del(key);
+        return { error: 'Промокод больше не действует' };
+      }
       if (promo.usedBy.includes(userId)) {
         return { error: 'Вы уже вводили этот промокод' };
       }
-      if (promo.uses <= 0) {
+      if (promo.mode === 'uses' && promo.uses <= 0) {
         return { error: 'Промокод закончился' };
       }
-      promo.uses -= 1;
+      if (promo.mode === 'uses') {
+        promo.uses -= 1;
+      }
       promo.usedBy.push(userId);
       const r = await this.store.casDoc(key, cur.v, JSON.stringify(promo));
       if (r.ok) {
@@ -572,11 +791,17 @@ export class Accounts {
         return { error: 'Попробуйте ещё раз' };
       }
     }
-    if (promo.uses <= 0) {
+    if (promo.mode === 'uses' && promo.uses <= 0) {
       await this.store.del(key); // использования кончились - промокода больше нет
     }
+    const cat = await this.catalog();
     const r = await this.mutate(userId, (acc) => {
+      if (acc.promos.includes(code)) {
+        return { noWrite: true, error: 'Вы уже вводили этот промокод' };
+      }
+      acc.promos.push(code);
       acc.balance += promo.chips;
+      acc.usd += promo.usd;
       for (const f of promo.frames) {
         if (!acc.frames.includes(f)) {
           acc.frames.push(f);
@@ -587,9 +812,17 @@ export class Accounts {
           acc.titles.push(t);
         }
       }
+      for (const a of promo.avatars) {
+        if (!acc.avatars.includes(a)) {
+          acc.avatars.push(a);
+        }
+      }
       return {};
     });
-    return { ...r, message: promoMessage(promo) };
+    if (r.error) {
+      return r;
+    }
+    return { ...r, message: promoMessage(promo, cat) };
   }
 
   // ------------------------------------------------------------ промокоды (для админа)
@@ -597,18 +830,28 @@ export class Accounts {
   async listPromos() {
     const keys = await this.store.keys('poker:promo:');
     const out = [];
+    const now = Date.now();
     for (const key of keys) {
       const cur = await this.store.getDoc(key);
-      if (cur) {
-        const p = JSON.parse(cur.text);
-        out.push({ code: p.code, uses: p.uses, chips: p.chips, frames: p.frames, titles: p.titles, used: p.usedBy.length });
+      if (!cur) {
+        continue;
       }
+      const p = upgradePromo(JSON.parse(cur.text));
+      if (promoExpired(p, now)) {
+        await this.store.del(key); // время вышло - промокода больше нет
+        continue;
+      }
+      out.push({
+        code: p.code, mode: p.mode, uses: p.uses, until: p.until, chips: p.chips, usd: p.usd,
+        frames: p.frames, titles: p.titles, avatars: p.avatars, used: p.usedBy.length,
+      });
     }
     out.sort((a, b) => a.code.localeCompare(b.code));
     return out;
   }
 
-  async savePromo({ code, uses, chips, frames, titles }) {
+  // mode: 'uses' - N раз (потом удаляется), 'until' - до даты, 'forever' - бессрочно.
+  async savePromo({ code, mode, uses, until, chips, usd, frames, titles, avatars }) {
     const c = normalizePromo(code);
     if (c.length < 3) {
       return { error: 'Промокод - от 3 букв или цифр' };
@@ -616,27 +859,39 @@ export class Accounts {
     if (isAdminCode(String(code))) {
       return { error: 'Этот код занят' };
     }
+    const m = ['uses', 'until', 'forever'].includes(mode) ? mode : 'uses';
     const u = Math.floor(Number(uses));
-    if (!(u >= 1 && u <= 100000)) {
+    if (m === 'uses' && !(u >= 1 && u <= 100000)) {
       return { error: 'Число использований - от 1 до 100000' };
     }
-    const ch = Math.floor(Number(chips) || 0);
-    if (ch < 0 || ch > 1e9) {
-      return { error: 'Неверное число фишек' };
+    const end = Math.floor(Number(until) || 0);
+    if (m === 'until' && end <= Date.now()) {
+      return { error: 'Выберите время окончания в будущем' };
     }
-    const fr = [...new Set((frames || []).filter((f) => GRANT_FRAMES.includes(f)))];
-    const ti = [...new Set((titles || []).filter((t) => SPECIAL_TITLES.some((x) => x.id === t)))];
-    if (ch === 0 && fr.length === 0 && ti.length === 0) {
-      return { error: 'Добавьте в промокод фишки, рамку или приписку' };
+    const ch = Math.floor(Number(chips) || 0);
+    const us = Math.floor(Number(usd) || 0);
+    if (ch < 0 || ch > 1e10 || us < 0 || us > 1e10) {
+      return { error: 'Неверная награда' };
+    }
+    const cat = await this.catalog(true);
+    const fr = [...new Set((frames || []).filter((f) => isGrantFrame(cat, f)))];
+    const ti = [...new Set((titles || []).filter((t) => findTitle(cat, t)))];
+    const av = [...new Set((avatars || []).filter((a) => findAvatar(cat, a)))];
+    if (ch === 0 && us === 0 && fr.length === 0 && ti.length === 0 && av.length === 0) {
+      return { error: 'Добавьте в промокод фишки, доллары, рамку, приписку или аватарку' };
     }
     const key = promoKey(c);
     for (let attempt = 0; attempt < 10; attempt++) {
       const cur = await this.store.getDoc(key);
-      const old = cur ? JSON.parse(cur.text) : null;
-      const promo = { code: c, uses: u, chips: ch, frames: fr, titles: ti, usedBy: old ? old.usedBy : [], createdAt: old ? old.createdAt : Date.now() };
+      const old = cur ? upgradePromo(JSON.parse(cur.text)) : null;
+      const promo = {
+        code: c, mode: m, uses: m === 'uses' ? u : 0, until: m === 'until' ? end : 0,
+        chips: ch, usd: us, frames: fr, titles: ti, avatars: av,
+        usedBy: old ? old.usedBy : [], createdAt: old ? old.createdAt : Date.now(),
+      };
       const r = await this.store.casDoc(key, cur ? cur.v : 0, JSON.stringify(promo));
       if (r.ok) {
-        return { ok: true, promo: { code: c, uses: u, chips: ch, frames: fr, titles: ti, used: promo.usedBy.length } };
+        return { ok: true, promo: { ...promo, usedBy: undefined, used: promo.usedBy.length } };
       }
     }
     return { error: 'Попробуйте ещё раз' };
@@ -658,6 +913,47 @@ export class Accounts {
       }
     }
     return out;
+  }
+
+  // Поменять ID игрока (новый номер не должен быть занят).
+  async changePid(userId, newPid) {
+    const n = Math.floor(Number(newPid));
+    if (!(n >= 1 && n <= 999999999)) {
+      return { error: 'ID - число от 1 до 999999999' };
+    }
+    const acc = await this.get(userId);
+    if (!acc) {
+      return { error: 'Игрок не найден' };
+    }
+    if (acc.pid === n) {
+      return { account: acc };
+    }
+    if (!(await this.store.setNX(pidKey(n), userId))) {
+      return { error: `ID ${n} уже занят` };
+    }
+    const old = acc.pid;
+    const r = await this.mutate(userId, (a) => {
+      a.pid = n;
+      return {};
+    });
+    if (old) {
+      await this.store.del(pidKey(old));
+    }
+    return r;
+  }
+
+  // Удалить аккаунт насовсем.
+  async deleteAccount(userId) {
+    const acc = await this.get(userId);
+    if (!acc) {
+      return { error: 'Игрок не найден' };
+    }
+    await this.store.del(accountKey(userId));
+    if (acc.pid) {
+      await this.store.del(pidKey(acc.pid));
+    }
+    await this.store.del(photoKey(userId));
+    return { ok: true };
   }
 
   // Столы, которые закрылись, пока игрок за ними сидел: вернуть фишки на счёт.
@@ -696,21 +992,51 @@ const FRAME_NAMES = {
   newyear: 'Новый год', halloween: 'Хэллоуин', valentine: 'Валентинка', cosmos: 'Космос', spring: 'Весна',
 };
 
-export function frameName(id) {
-  return FRAME_NAMES[id] || id;
+export function frameName(id, cat = null) {
+  if (FRAME_NAMES[id]) {
+    return FRAME_NAMES[id];
+  }
+  const f = cat ? findFrame(cat, id) : null;
+  return f ? f.name : id;
 }
 
-function promoMessage(promo) {
+function upgradePromo(p) {
+  p.mode = p.mode || 'uses';
+  p.until = p.until || 0;
+  p.usd = p.usd || 0;
+  p.chips = p.chips || 0;
+  p.frames = p.frames || [];
+  p.titles = p.titles || [];
+  p.avatars = p.avatars || [];
+  p.usedBy = p.usedBy || [];
+  return p;
+}
+
+function promoExpired(p, now) {
+  return p.mode === 'until' && now > p.until;
+}
+
+function promoMessage(promo, cat) {
   const parts = [];
   if (promo.chips > 0) {
     parts.push(`${promo.chips} фишек`);
   }
+  if (promo.usd > 0) {
+    parts.push(formatUsd(promo.usd));
+  }
   for (const f of promo.frames) {
-    parts.push(`рамка «${frameName(f)}»`);
+    parts.push(`рамка «${frameName(f, cat)}»`);
   }
   for (const t of promo.titles) {
-    const title = SPECIAL_TITLES.find((x) => x.id === t);
+    const title = findTitle(cat, t);
     parts.push(`приписка «${title ? title.text : t}»`);
+  }
+  for (const a of promo.avatars) {
+    const item = findAvatar(cat, a);
+    parts.push(`аватарка «${item ? item.name : a}»`);
   }
   return parts.length ? `Получено: ${parts.join(', ')}` : 'Промокод принят';
 }
+
+// Для кейсов и админки.
+export { accountKey, CARD_CODES, mediaKey, refreshAchievements, upgrade };

@@ -129,12 +129,13 @@ Future<String?> httpPostJson(String url, String body) async {
 // ------------------------------------------------------------ фото из галереи
 
 @JS('pokerPickImage')
-external JSPromise<JSString?> _pickImage(int size);
+external JSPromise<JSString?> _pickImage(int size, String format);
 
 // Выбрать фото и уменьшить до size×size. null - ничего не выбрали, 'error' - не получилось.
-Future<String?> pickImageDataUrl(int size) async {
+// png: true - сохранить прозрачность (для рамок).
+Future<String?> pickImageDataUrl(int size, {bool png = false}) async {
   try {
-    JSString? result = await _pickImage(size).toDart;
+    JSString? result = await _pickImage(size, png ? 'png' : 'jpeg').toDart;
     return result?.toDart;
   } catch (e) {
     return 'error';

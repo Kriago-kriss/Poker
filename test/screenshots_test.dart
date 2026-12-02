@@ -13,6 +13,9 @@ import 'package:poker_engine/table.dart';
 import 'package:poker_friends/net/account.dart';
 import 'package:poker_friends/storage.dart';
 import 'package:poker_friends/ui/admin_screen.dart';
+import 'package:poker_friends/ui/decks_screen.dart';
+import 'package:poker_friends/ui/shop_screen.dart';
+import 'package:poker_friends/ui/shell.dart';
 import 'package:poker_friends/ui/create_table_screen.dart';
 import 'package:poker_friends/ui/join_screen.dart';
 import 'package:poker_friends/ui/design.dart';
@@ -145,6 +148,18 @@ void main() {
       'title': 'vocal',
       'titleText': 'Куратор Вокала',
       'titles': ['vocal', 'dron'],
+      'titleColor': 'gold',
+      'usd': 123456,
+      'savings': 250000,
+      'savingsPerDay': 250.0,
+      'daily': {'rewards': [1000, 2000, 1000, 1500, 5000, 1000, 7000], 'day': 3, 'claimed': true},
+      'deck': 'foxmoon',
+      'decks': [
+        {'id': 'classic', 'name': 'Классика', 'free': true, 'count': 52, 'built': true, 'cards': ''},
+        {'id': 'foxmoon', 'name': 'Лисья луна', 'free': false, 'count': 52, 'built': true, 'cards': '1' * 52},
+        {'id': 'neon', 'name': 'Неоновая ночь', 'free': false, 'count': 37, 'built': false, 'cards': '${'1' * 37}${'0' * 15}'},
+        {'id': 'imperial', 'name': 'Имперское золото', 'free': false, 'count': 52, 'built': false, 'cards': '1' * 52},
+      ],
       'achievements': [
         {'id': 'novice', 'text': 'Новичок', 'desc': 'Сыграть первую раздачу', 'goal': 1, 'value': 1, 'unlocked': true},
         {'id': 'lucky', 'text': 'Счастливчик', 'desc': 'Выиграть 10 раздач', 'goal': 10, 'value': 10, 'unlocked': true},
@@ -276,6 +291,82 @@ void main() {
       await shot(tester, '${id}_6b_reveal');
       await tester.tap(find.text('?'));
       await shot(tester, '${id}_6c_combos');
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  // Кейс для магазина.
+  Map<String, dynamic> foxCase = {
+    'id': 'c1', 'name': 'Лисий кейс', 'color': '#2FBF71', 'price': 500, 'mode': 'count', 'limit': 100, 'opened': 37,
+    'cashback': 50, 'status': 'active', 'pity': 3,
+    'drops': [
+      {'kind': 'card', 'deck': 'foxmoon', 'name': 'Карта «Лисья луна»', 'weight': 70, 'chance': 0.7},
+      {'kind': 'frame', 'id': 'newyear', 'name': 'Рамка «Новый год»', 'weight': 10, 'chance': 0.1},
+      {'kind': 'title', 'id': 'dron', 'name': 'Дрон', 'color': 'gold', 'weight': 5, 'chance': 0.05},
+      {'kind': 'chips', 'amount': 25000, 'name': '25000 фишек', 'weight': 15, 'chance': 0.15},
+    ],
+  };
+
+  for (PokerDesign design in allDesigns) {
+    String id = design.id;
+
+    testWidgets('$id tabs', skip: skipScreens, (WidgetTester tester) async {
+      await setPhone(tester);
+      await tester.pumpWidget(app(design, const MainShell()));
+      await shot(tester, '${id}_12_home_tabs');
+      shellTab.value = tabBank;
+      await shot(tester, '${id}_13_bank');
+      shellTab.value = tabDecks;
+      await shot(tester, '${id}_14_decks');
+      shellTab.value = tabHome;
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('$id shop', skip: skipScreens, (WidgetTester tester) async {
+      await setPhone(tester);
+      await tester.pumpWidget(app(design, Scaffold(body: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 60, 18, 0),
+        child: Wrap(spacing: 12, runSpacing: 12, children: [
+          SizedBox(width: 175, child: CaseTile(info: foxCase, onTap: () {})),
+          SizedBox(width: 175, child: CaseTile(info: {...foxCase, 'name': 'Неон', 'color': '#7C4DFF', 'status': 'soldout'}, onTap: () {})),
+        ]),
+      ))));
+      await shot(tester, '${id}_15_shop');
+      await tester.pumpWidget(app(design, CaseScreen(info: foxCase)));
+      await shot(tester, '${id}_16_case');
+      await tester.pumpWidget(app(design, Scaffold(body: RouletteDialog(info: foxCase, drop: {
+        'kind': 'card', 'deck': 'foxmoon', 'card': 'Qh', 'cardName': 'Дама червей', 'name': 'Карта «Лисья луна»', 'isNew': true,
+      }))));
+      await tester.pump(const Duration(milliseconds: 6000));
+      await shot(tester, '${id}_17_roulette');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('$id deck viewer', skip: skipScreens, (WidgetTester tester) async {
+      await setPhone(tester);
+      await tester.pumpWidget(app(design, const DeckDetailScreen(deckId: 'neon')));
+      await shot(tester, '${id}_18_deck_neon');
+      await tester.pumpWidget(app(design, const CardViewer(skin: 'foxmoon', codes: ['Ah', 'Kd', 'Qs'], start: 'Ah')));
+      await shot(tester, '${id}_19_card_viewer');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('$id skins at table', skip: skipScreens, (WidgetTester tester) async {
+      await setPhone(tester);
+      PokerTable t = tableOnFlop();
+      Map<String, dynamic> s = t.stateFor('me', true, 'Стол друзей', 21000);
+      s['skin'] = id == 'neon' ? 'neon' : (id == 'classic' ? 'imperial' : 'foxmoon');
+      await tester.pumpWidget(app(design, preview(s)));
+      await shot(tester, '${id}_20_table_skin');
+      // Зритель.
+      Map<String, dynamic> w = t.stateFor('watcher', false, 'Стол друзей', 21000);
+      w['watching'] = true;
+      w['watchers'] = ['Зритель'];
+      w['maxWatchers'] = 3;
+      w['seatsFree'] = 0;
+      w['botsCount'] = 1;
+      await tester.pumpWidget(app(design, preview(w)));
+      await shot(tester, '${id}_21_watcher');
       await tester.pumpWidget(const SizedBox());
     });
   }

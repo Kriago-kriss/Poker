@@ -2,7 +2,10 @@
 // и в local_server.js на компьютере.
 import { Accounts, photoKey, publicAccount } from './accounts.js';
 import { adminAction } from './admin.js';
-import { authenticate, loadAccount, roomHasPlayerFn } from './hub.js';
+import { mediaKey, publicCatalog } from './catalog.js';
+import { authenticate, listPublicRooms, loadAccount, roomHasPlayerFn } from './hub.js';
+import { News } from './news.js';
+import { Shop } from './shop.js';
 import { storeFromEnv } from './store.js';
 import {
   botTokenFromEnv,
@@ -35,9 +38,32 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
 }
 
-// Аватарка игрока: /api/avatar?u=tg123 - фото из Telegram, /api/avatar?u=tg123&p=ver - своё фото.
+function sendImage(res, stored) {
+  const sep = stored ? stored.indexOf(':') : -1;
+  if (sep < 0) {
+    return false;
+  }
+  res.statusCode = 200;
+  res.setHeader('Content-Type', `image/${stored.substring(0, sep)}`);
+  // У каждой версии свой адрес, поэтому картинку можно кешировать надолго.
+  res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+  res.end(Buffer.from(stored.substring(sep + 1), 'base64'));
+  return true;
+}
+
+// Картинки: /api/avatar?u=tg123 - фото из Telegram, /api/avatar?u=tg123&p=ver - своё фото,
+// /api/avatar?m=ID&p=ver - аватарка или рамка из каталога администратора.
 export async function avatarHandler(req, res) {
   const url = new URL(req.url, 'http://localhost');
+  const mediaId = (url.searchParams.get('m') || '').replace(/[^a-zA-Z0-9_]/g, '').substring(0, 40);
+  if (mediaId) {
+    if (!sendImage(res, await storeFromEnv().get(mediaKey(mediaId)))) {
+      res.statusCode = 404;
+      res.setHeader('Cache-Control', 'public, max-age=60');
+      res.end();
+    }
+    return;
+  }
   const userId = (url.searchParams.get('u') || '').replace(/[^a-zA-Z0-9_]/g, '').substring(0, 40);
   const notFound = () => {
     res.statusCode = 404;
@@ -49,17 +75,9 @@ export async function avatarHandler(req, res) {
     return;
   }
   if (url.searchParams.get('p')) {
-    // Своё фото: у каждой версии свой адрес, поэтому его можно кешировать надолго.
-    const stored = await storeFromEnv().get(photoKey(userId));
-    const sep = stored ? stored.indexOf(':') : -1;
-    if (sep < 0) {
+    if (!sendImage(res, await storeFromEnv().get(photoKey(userId)))) {
       notFound();
-      return;
     }
-    res.statusCode = 200;
-    res.setHeader('Content-Type', `image/${stored.substring(0, sep)}`);
-    res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
-    res.end(Buffer.from(stored.substring(sep + 1), 'base64'));
     return;
   }
   const photoUrl = await storeFromEnv().get(`poker:avatar:${userId}`);
@@ -186,8 +204,10 @@ async function readAuthed(req, res) {
 }
 
 // Аккаунт игрока: POST /api/account { auth: { initData } | { guestId, guestName }, action, ... }
-//   action: 'get' - профиль; 'bonus' - забрать бонус; 'profile' - сменить аватарку/рамку/приписку;
-//   'photo' - своё фото; 'promo' - ввести промокод.
+//   get - профиль; bonus - бонус раз в 4 часа; daily - награда за вход; profile - аватарка/рамка/приписка;
+//   photo - своё фото; promo - промокод; bank - обмен и накопления; deck - собрать/использовать колоду;
+//   shop - витрина кейсов; open - открыть кейс; news - новости; newsSeen - прочитал;
+//   catalog - приписки, рамки и аватарки администратора; rooms - публичные комнаты.
 export async function accountHandler(req, res) {
   const ctx = await readAuthed(req, res);
   if (!ctx) {
@@ -197,19 +217,58 @@ export async function accountHandler(req, res) {
   const action = String(body.action || 'get');
   const str = (v) => (typeof v === 'string' ? v : undefined);
   let result = {};
-  if (action === 'get') {
-    await accounts.returnFromClosedTables(auth.userId, roomHasPlayerFn(store, auth.userId));
-  } else if (action === 'bonus') {
-    result = await accounts.claimBonus(auth.userId);
-  } else if (action === 'profile') {
-    result = await accounts.setProfile(auth.userId, { avatar: str(body.avatar), frame: str(body.frame), title: str(body.title) });
-  } else if (action === 'photo') {
-    result = await accounts.setPhoto(auth.userId, body.photo);
-  } else if (action === 'promo') {
-    result = await accounts.redeemPromo(auth.userId, body.code);
-  } else {
-    sendJson(res, 200, { ok: false, error: 'Неизвестное действие' });
-    return;
+  const extra = {};
+  switch (action) {
+    case 'get':
+      await accounts.returnFromClosedTables(auth.userId, roomHasPlayerFn(store, auth.userId));
+      break;
+    case 'bonus':
+      result = await accounts.claimBonus(auth.userId);
+      break;
+    case 'daily':
+      result = await accounts.claimDaily(auth.userId);
+      extra.already = result.already === true;
+      extra.dailyDay = result.dailyDay ?? null;
+      break;
+    case 'profile':
+      result = await accounts.setProfile(auth.userId, { avatar: str(body.avatar), frame: str(body.frame), title: str(body.title) });
+      break;
+    case 'photo':
+      result = await accounts.setPhoto(auth.userId, body.photo);
+      break;
+    case 'promo':
+      result = await accounts.redeemPromo(auth.userId, body.code);
+      break;
+    case 'bank':
+      result = await accounts.bank(auth.userId, String(body.op || ''), body.cents);
+      break;
+    case 'deck':
+      result = await accounts.deckAction(auth.userId, String(body.op || ''), String(body.deck || ''));
+      break;
+    case 'shop': {
+      const acc = await accounts.get(auth.userId);
+      extra.cases = await new Shop(store, accounts).showcase(acc, await accounts.catalog());
+      break;
+    }
+    case 'open':
+      result = await new Shop(store, accounts).open(auth.userId, String(body.caseId || ''));
+      extra.drop = result.drop || null;
+      break;
+    case 'news':
+      extra.news = await new News(store).list();
+      break;
+    case 'newsSeen':
+      result = await accounts.markNewsSeen(auth.userId, Math.floor(Number(body.at) || 0));
+      break;
+    case 'catalog':
+      extra.catalog = publicCatalog(await accounts.catalog(true));
+      break;
+    case 'rooms':
+      extra.rooms = await listPublicRooms(store);
+      break;
+    default:
+      sendJson(res, 200, { ok: false, error: 'Неизвестное действие' });
+      return;
   }
   const acc = result.account || (await accounts.get(auth.userId));
   sendJson(res, 200, {
@@ -217,7 +276,8 @@ export async function accountHandler(req, res) {
     error: result.error || null,
     claimed: result.claimed || 0,
     message: result.message || null,
-    account: publicAccount(acc),
+    ...extra,
+    account: publicAccount(acc, await accounts.catalog()),
   });
 }
 
@@ -227,12 +287,13 @@ export async function adminHandler(req, res) {
   if (!ctx) {
     return;
   }
-  const { body, auth, accounts } = ctx;
+  const { body, auth, store, accounts } = ctx;
   const me = await accounts.get(auth.userId);
   if (!me || !me.isAdmin) {
     sendJson(res, 200, { ok: false, error: 'Нет прав администратора' });
     return;
   }
-  const result = await adminAction(accounts, String(body.action || ''), body);
+  const services = { accounts, shop: new Shop(store, accounts), news: new News(store) };
+  const result = await adminAction(services, String(body.action || ''), body, me);
   sendJson(res, 200, { ok: !result.error, error: result.error || null, ...result });
 }

@@ -21,12 +21,38 @@ Color suitColorOf(PokerDesign d, int suit) {
   }
 }
 
+// Какой колодой играют: «Классика», «Лисья луна», «Неоновая ночь», «Имперское золото».
+// Задаётся для куска экрана (стол, меню колод), карты внутри рисуются этой колодой.
+class DeckSkin extends InheritedWidget {
+  final String skin;
+
+  const DeckSkin({super.key, required this.skin, required super.child});
+
+  static String of(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<DeckSkin>()?.skin ?? 'classic';
+  }
+
+  @override
+  bool updateShouldNotify(DeckSkin oldWidget) => oldWidget.skin != skin;
+}
+
+const Map<String, String> deckNames = {
+  'classic': 'Классика',
+  'foxmoon': 'Лисья луна',
+  'neon': 'Неоновая ночь',
+  'imperial': 'Имперское золото',
+};
+
+// Неоновые масти: пики фиолетовые, червы розовые, бубны голубые, трефы салатовые.
+const List<Color> neonSuitColors = [Color(0xFFB388FF), Color(0xFFFF4DA6), Color(0xFF4DE8FF), Color(0xFFB6FF4D)];
+
 class CardFace extends StatelessWidget {
   final String code; // например "Ah"
   final double width;
   final bool dimmed;
   final Color? suitColor; // особый цвет масти (для заставки)
   final Color? highlight; // обводка карты, входящей в комбинацию
+  final String? skin; // колода; null - как задано вокруг (DeckSkin)
 
   const CardFace({
     super.key,
@@ -35,10 +61,24 @@ class CardFace extends StatelessWidget {
     this.dimmed = false,
     this.suitColor,
     this.highlight,
+    this.skin,
   });
 
   @override
   Widget build(BuildContext context) {
+    String deck = skin ?? DeckSkin.of(context);
+    if (deck == 'foxmoon') {
+      return _framed(context, Image.asset(
+        'assets/decks/foxmoon/$code.webp',
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (context, error, stack) => const ColoredBox(color: Color(0xFF0F3B2A)),
+      ), const Color(0xFFD8B25A));
+    }
+    if (deck == 'neon' || deck == 'imperial') {
+      return _framed(context, _StyledFace(code: code, width: width, neon: deck == 'neon'),
+          deck == 'neon' ? const Color(0xFF7C4DFF) : const Color(0xFFE8C36A));
+    }
     PokerDesign d = designOf(context);
     PlayingCard card = PlayingCard.fromCode(code);
     Color color = suitColorOf(d, card.suit);
@@ -70,7 +110,12 @@ class CardFace extends StatelessWidget {
             top: width * 0.04,
             child: Text(
               rankLabels[card.rank],
-              style: TextStyle(color: color, fontSize: width * 0.36, fontWeight: FontWeight.w800, height: 1.15),
+              style: TextStyle(
+                color: color,
+                fontSize: width * (d.bigIndexCards ? 0.5 : 0.36),
+                fontWeight: d.bigIndexCards ? FontWeight.w500 : FontWeight.w800,
+                height: 1.15,
+              ),
             ),
           ),
           Align(
@@ -108,6 +153,159 @@ class CardFace extends StatelessWidget {
       ),
     );
   }
+
+  // Рамка карты из колоды-картинки или стилизованной колоды.
+  Widget _framed(BuildContext context, Widget inner, Color edge) {
+    Color? glow = highlight;
+    double radius = width * 0.1;
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 300),
+      opacity: dimmed ? 0.45 : 1.0,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 300),
+        width: width,
+        height: width * 1.4,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: glow ?? edge.withAlpha(200), width: glow == null ? max(0.8, width * 0.015) : max(2.0, width * 0.07)),
+          boxShadow: [
+            const BoxShadow(color: Color(0x77000000), blurRadius: 4, offset: Offset(1, 3)),
+            if (glow != null) BoxShadow(color: glow.withAlpha(170), blurRadius: width * 0.3, spreadRadius: width * 0.03),
+          ],
+        ),
+        child: ClipRRect(borderRadius: BorderRadius.circular(radius), child: inner),
+      ),
+    );
+  }
+}
+
+// Лицо карты «Неоновой ночи» и «Имперского золота».
+class _StyledFace extends StatelessWidget {
+  final String code;
+  final double width;
+  final bool neon;
+
+  const _StyledFace({required this.code, required this.width, required this.neon});
+
+  @override
+  Widget build(BuildContext context) {
+    PlayingCard card = PlayingCard.fromCode(code);
+    bool red = card.suit == 1 || card.suit == 2;
+    Color color = neon ? neonSuitColors[card.suit] : (red ? const Color(0xFFE0425A) : const Color(0xFFF2CF7A));
+    List<Shadow> glow = neon
+        ? [Shadow(color: color, blurRadius: width * 0.12), Shadow(color: color.withAlpha(160), blurRadius: width * 0.3)]
+        : [const Shadow(color: Color(0xAA000000), blurRadius: 2, offset: Offset(0, 1))];
+    bool face = card.rank >= 11 && card.rank <= 13; // J, Q, K
+    bool small = width < 34;
+    return Container(
+      decoration: BoxDecoration(
+        gradient: neon
+            ? const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF1A0F3A), Color(0xFF07041A)])
+            : const RadialGradient(colors: [Color(0xFF2A2116), Color(0xFF0B0907)], radius: 0.9),
+      ),
+      child: CustomPaint(
+        painter: _StyledFacePainter(neon: neon, color: color),
+        child: small
+            ? Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(rankLabels[card.rank], style: TextStyle(color: color, fontSize: width * 0.44, fontWeight: FontWeight.w800, height: 1, shadows: glow)),
+                  Text(suitSymbols[card.suit], style: TextStyle(color: color, fontSize: width * 0.42, height: 1.05, shadows: glow)),
+                ],
+              )
+            : Stack(
+                children: [
+                  Positioned(
+                    left: width * 0.1,
+                    top: width * 0.05,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Text(
+                          rankLabels[card.rank],
+                          style: TextStyle(
+                            color: color,
+                            fontSize: width * 0.3,
+                            fontWeight: neon ? FontWeight.w300 : FontWeight.w700,
+                            fontFamily: neon ? null : 'PokerSerif',
+                            height: 1.05,
+                            shadows: glow,
+                          ),
+                        ),
+                        Text(suitSymbols[card.suit], style: TextStyle(color: color, fontSize: width * 0.2, height: 1, shadows: glow)),
+                      ],
+                    ),
+                  ),
+                  Align(
+                    alignment: const Alignment(0.15, 0.35),
+                    child: face
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                card.rank == 13 ? Icons.workspace_premium_rounded : (card.rank == 12 ? Icons.diamond_outlined : Icons.shield_outlined),
+                                color: color,
+                                size: width * 0.34,
+                                shadows: glow,
+                              ),
+                              Text(suitSymbols[card.suit], style: TextStyle(color: color, fontSize: width * 0.34, height: 1, shadows: glow)),
+                            ],
+                          )
+                        : Text(suitSymbols[card.suit], style: TextStyle(color: color, fontSize: width * 0.56, height: 1, shadows: glow)),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+class _StyledFacePainter extends CustomPainter {
+  final bool neon;
+  final Color color;
+
+  _StyledFacePainter({required this.neon, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    double w = size.width;
+    if (neon) {
+      // Неоновая рамка внутри карты.
+      RRect r = RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.05, w * 0.05, w * 0.9, size.height - w * 0.1), Radius.circular(w * 0.07));
+      canvas.drawRRect(
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = max(0.6, w * 0.02)
+          ..color = color.withAlpha(150)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, w * 0.02),
+      );
+      // Сетка как на ретро-неоне внизу карты.
+      Paint grid = Paint()
+        ..color = color.withAlpha(40)
+        ..strokeWidth = max(0.5, w * 0.008);
+      for (int i = 1; i < 6; i++) {
+        double y = size.height * (0.72 + i * 0.045);
+        canvas.drawLine(Offset(w * 0.08, y), Offset(w * 0.92, y), grid);
+      }
+    } else {
+      // Двойная золотая рамка с уголками.
+      Paint gold = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = max(0.6, w * 0.018)
+        ..color = const Color(0xFFE8C36A);
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.05, w * 0.05, w * 0.9, size.height - w * 0.1), Radius.circular(w * 0.06)), gold);
+      gold.strokeWidth = max(0.4, w * 0.008);
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.09, w * 0.09, w * 0.82, size.height - w * 0.18), Radius.circular(w * 0.04)), gold);
+      Paint dot = Paint()..color = const Color(0xFFE8C36A);
+      for (Offset o in [Offset(w * 0.09, w * 0.09), Offset(w * 0.91, w * 0.09), Offset(w * 0.09, size.height - w * 0.09), Offset(w * 0.91, size.height - w * 0.09)]) {
+        canvas.drawCircle(o, max(0.8, w * 0.025), dot);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StyledFacePainter oldDelegate) => oldDelegate.color != color || oldDelegate.neon != neon;
 }
 
 // Карта, которая переворачивается: code == null - рубашка, иначе - лицом вверх.
@@ -253,12 +451,35 @@ class _BackPatternPainter extends CustomPainter {
 // Рубашка карты.
 class CardBack extends StatelessWidget {
   final double width;
+  final String? skin;
 
-  const CardBack({super.key, required this.width});
+  const CardBack({super.key, required this.width, this.skin});
 
   @override
   Widget build(BuildContext context) {
     PokerDesign d = designOf(context);
+    String deck = skin ?? DeckSkin.of(context);
+    if (deck != 'classic' && deckNames.containsKey(deck)) {
+      return Container(
+        width: width,
+        height: width * 1.4,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(width * 0.1),
+          border: Border.all(
+            color: deck == 'neon' ? const Color(0xFFFF4DA6) : const Color(0xFFD8B25A),
+            width: max(0.8, width * 0.02),
+          ),
+          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 3, offset: Offset(1, 2))],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(width * 0.1),
+          child: deck == 'foxmoon'
+              ? Image.asset('assets/decks/foxmoon/back.webp', fit: BoxFit.cover, filterQuality: FilterQuality.medium,
+                  errorBuilder: (context, error, stack) => const ColoredBox(color: Color(0xFF0F3B2A)))
+              : CustomPaint(painter: _SkinBackPainter(deck)),
+        ),
+      );
+    }
     return Container(
       width: width,
       height: width * 1.4,
@@ -275,6 +496,83 @@ class CardBack extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SkinBackPainter extends CustomPainter {
+  final String deck;
+
+  _SkinBackPainter(this.deck);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    double w = size.width;
+    double h = size.height;
+    Offset c = Offset(w / 2, h / 2);
+    if (deck == 'neon') {
+      canvas.drawRect(Offset.zero & size, Paint()..shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF1A0F3A), Color(0xFF07041A)]).createShader(Offset.zero & size));
+      // Солнце ретро-неона и сетка.
+      Paint sun = Paint()
+        ..shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFFFFD86B), Color(0xFFFF4DA6)])
+            .createShader(Rect.fromCircle(center: c.translate(0, -h * 0.05), radius: w * 0.3));
+      canvas.drawCircle(c.translate(0, -h * 0.05), w * 0.3, sun);
+      Paint cut = Paint()..color = const Color(0xFF120A2A);
+      for (int i = 0; i < 4; i++) {
+        canvas.drawRect(Rect.fromLTWH(0, c.dy - h * 0.02 + i * w * 0.07, w, w * 0.025 + i * w * 0.008), cut);
+      }
+      Paint grid = Paint()
+        ..color = const Color(0xAA4DE8FF)
+        ..strokeWidth = max(0.5, w * 0.012);
+      double horizon = h * 0.66;
+      for (int i = 0; i < 6; i++) {
+        double y = horizon + (h - horizon) * (i / 5) * (i / 5);
+        canvas.drawLine(Offset(0, y), Offset(w, y), grid);
+      }
+      for (int i = -4; i <= 4; i++) {
+        canvas.drawLine(Offset(w / 2 + i * w * 0.06, horizon), Offset(w / 2 + i * w * 0.3, h), grid);
+      }
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.06, w * 0.06, w * 0.88, h - w * 0.12), Radius.circular(w * 0.06)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = max(0.6, w * 0.02)
+          ..color = const Color(0xFFFF4DA6)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, w * 0.015),
+      );
+    } else {
+      // «Имперское золото»: бордовый бархат, золотая решётка и герб.
+      canvas.drawRect(Offset.zero & size, Paint()..shader = const RadialGradient(colors: [Color(0xFF7A1428), Color(0xFF3A0711)]).createShader(Offset.zero & size));
+      Paint lattice = Paint()
+        ..color = const Color(0x55E8C36A)
+        ..strokeWidth = max(0.5, w * 0.01);
+      double step = w / 6;
+      for (double x = -h; x < w + h; x += step) {
+        canvas.drawLine(Offset(x, 0), Offset(x + h, h), lattice);
+        canvas.drawLine(Offset(x, h), Offset(x + h, 0), lattice);
+      }
+      Paint gold = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = max(0.6, w * 0.02)
+        ..color = const Color(0xFFE8C36A);
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.06, w * 0.06, w * 0.88, h - w * 0.12), Radius.circular(w * 0.05)), gold);
+      canvas.drawCircle(c, w * 0.24, Paint()..color = const Color(0xFF3A0711));
+      canvas.drawCircle(c, w * 0.24, gold);
+      // Корона.
+      double k = w * 0.13;
+      Path crown = Path()
+        ..moveTo(c.dx - k, c.dy + k * 0.5)
+        ..lineTo(c.dx - k, c.dy - k * 0.4)
+        ..lineTo(c.dx - k * 0.5, c.dy)
+        ..lineTo(c.dx, c.dy - k * 0.7)
+        ..lineTo(c.dx + k * 0.5, c.dy)
+        ..lineTo(c.dx + k, c.dy - k * 0.4)
+        ..lineTo(c.dx + k, c.dy + k * 0.5)
+        ..close();
+      canvas.drawPath(crown, Paint()..color = const Color(0xFFE8C36A));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SkinBackPainter oldDelegate) => oldDelegate.deck != deck;
 }
 
 // Пустое место под карту на столе.

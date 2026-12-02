@@ -8,9 +8,11 @@ import 'create_table_screen.dart';
 import 'design.dart';
 import 'join_screen.dart';
 import 'motion.dart';
+import 'news_screen.dart';
 import 'profile_art.dart';
 import 'profile_screen.dart';
 import 'settings_screen.dart';
+import 'shell.dart';
 import 'table_screen.dart';
 import 'widgets.dart';
 
@@ -29,6 +31,8 @@ class _HomeScreenState extends State<HomeScreen> {
   late SavedSettings settings;
   late TelegramInfo telegram;
   final TextEditingController nameController = TextEditingController();
+  List<NewsItem> news = [];
+  bool dailyShown = false;
 
   @override
   void initState() {
@@ -64,6 +68,36 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     await accountRequest('get');
     checkLevelUp();
+    checkDaily();
+    loadCatalog();
+    if (news.isEmpty) {
+      List<NewsItem> list = await fetchNews();
+      if (mounted) {
+        setState(() {
+          news = list;
+        });
+      }
+    }
+  }
+
+  // Награда за вход: забираем сразу и показываем серию из 7 дней.
+  Future<void> checkDaily() async {
+    AccountInfo? a = currentAccount.value;
+    if (a == null || a.dailyClaimed || dailyShown || !mounted) {
+      return;
+    }
+    dailyShown = true;
+    Map<String, dynamic> r = await accountCall('daily');
+    if (!mounted || r['ok'] != true || r['already'] == true) {
+      return;
+    }
+    int day = (r['dailyDay'] ?? 0) as int;
+    int amount = (r['claimed'] ?? 0) as int;
+    telegramHaptic('heavy');
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => DailyRewardDialog(day: day, amount: amount, rewards: currentAccount.value?.dailyRewards ?? const []),
+    );
   }
 
   // Новое звание - поздравляем.
@@ -230,7 +264,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     if (a.titleText.isNotEmpty) ...[
                       const SizedBox(height: 3),
-                      TitleChip(text: a.titleText, fontSize: 11, special: isSpecialTitleText(a.titleText)),
+                      TitleChip(text: a.titleText, fontSize: 11, special: isSpecialTitleText(a.titleText), color: a.titleColor),
                     ],
                     const SizedBox(height: 3),
                     Row(
@@ -255,6 +289,90 @@ class _HomeScreenState extends State<HomeScreen> {
               Icon(Icons.chevron_right_rounded, color: d.textMuted, size: 28),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  // Фишки и доллары; нажатие - банк.
+  Widget buildMoneyStrip(PokerDesign d, AccountInfo a) {
+    Widget item(IconData icon, Color color, String value, String label) {
+      return Expanded(
+        child: GestureDetector(
+          onTap: () => shellTab.value = tabBank,
+          child: Panel(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Row(
+              children: [
+                Icon(icon, color: color, size: 26),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(value, style: TextStyle(color: d.text, fontSize: 18, fontWeight: FontWeight.w900)),
+                      ),
+                      Text(label, style: TextStyle(color: d.textMuted, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        item(Icons.toll_rounded, const Color(0xFFFFC45C), formatChips(a.balance), 'фишек'),
+        const SizedBox(width: 10),
+        item(Icons.attach_money_rounded, const Color(0xFF7CE38B), formatUsd(a.usd), 'долларов'),
+      ],
+    );
+  }
+
+  // Последняя новость; точка - если есть непрочитанные.
+  Widget buildNewsCard(PokerDesign d, AccountInfo a) {
+    NewsItem last = news.first;
+    bool unread = news.any((x) => x.at > a.newsSeen);
+    String preview = last.text.split('\n').firstWhere((x) => x.trim().isNotEmpty, orElse: () => '');
+    return GestureDetector(
+      onTap: () async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (context) => NewsScreen(initial: news)));
+        accountRequest('get');
+      },
+      child: Panel(
+        padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+        child: Row(
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(Icons.campaign_rounded, color: d.accent2, size: 30),
+                if (unread)
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(width: 11, height: 11, decoration: const BoxDecoration(color: Color(0xFFFF4D4D), shape: BoxShape.circle)),
+                  ),
+              ],
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(last.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: d.text, fontSize: 16, fontWeight: FontWeight.w800)),
+                  Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: d.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: d.textMuted),
+          ],
         ),
       ),
     );
@@ -309,6 +427,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (currentAccount.value != null) ...[
                         buildAccountCard(d, currentAccount.value!),
                         const SizedBox(height: 10),
+                        Appear(delayMs: 40, child: buildMoneyStrip(d, currentAccount.value!)),
+                        const SizedBox(height: 10),
+                        if (news.isNotEmpty) ...[
+                          Appear(delayMs: 60, child: buildNewsCard(d, currentAccount.value!)),
+                          const SizedBox(height: 10),
+                        ],
                         Appear(delayMs: 80, child: BonusCard(account: currentAccount.value!, compact: true, autoClaim: true)),
                         const SizedBox(height: 18),
                       ],
@@ -331,7 +455,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       const SizedBox(height: 12),
                       Center(child: underline),
                       const SizedBox(height: 18),
-                      const HeroCards(),
+                      DeckSkin(skin: currentAccount.value?.deck ?? 'classic', child: const HeroCards()),
                       const SizedBox(height: 22),
                       buildWhoAmI(d),
                       SizedBox(height: telegram.inTelegram ? 0 : 14),
@@ -415,6 +539,70 @@ class HeroCards extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+
+// Награда за вход: 7 дней подряд, сегодняшний день выделен.
+class DailyRewardDialog extends StatelessWidget {
+  final int day;
+  final int amount;
+  final List<int> rewards;
+
+  const DailyRewardDialog({super.key, required this.day, required this.amount, required this.rewards});
+
+  @override
+  Widget build(BuildContext context) {
+    PokerDesign d = designOf(context);
+    Color accent = d.goldFrame ? d.accentLight : (d.lightActionBar ? const Color(0xFFFFD54A) : d.accent);
+    return AlertDialog(
+      title: const Text('Награда за вход', textAlign: TextAlign.center),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Appear(
+            fromScale: 0.4,
+            durationMs: 700,
+            child: Text('+${formatChips(amount)}', style: TextStyle(color: accent, fontSize: 40, fontWeight: FontWeight.w900)),
+          ),
+          Text('фишек — день ${day + 1} из ${rewards.length}', style: TextStyle(color: d.textMuted, fontSize: 15)),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              for (int i = 0; i < rewards.length; i++)
+                Appear(
+                  delayMs: 150 + i * 70,
+                  child: Container(
+                    width: 64,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: i == day ? accent.withAlpha(50) : (i < day ? const Color(0x22FFFFFF) : d.background.withAlpha(120)),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: i == day ? accent : d.surfaceBorder, width: i == day ? 2 : 1),
+                    ),
+                    child: Column(
+                      children: [
+                        Text('День ${i + 1}', style: TextStyle(color: d.textMuted, fontSize: 11)),
+                        const SizedBox(height: 2),
+                        i < day
+                            ? const Icon(Icons.check_circle_rounded, color: Color(0xFF7CE38B), size: 20)
+                            : Icon(Icons.toll_rounded, color: i == rewards.length - 1 ? const Color(0xFFFFC45C) : d.text, size: 20),
+                        Text(formatChips(rewards[i]), style: TextStyle(color: d.text, fontSize: 13, fontWeight: FontWeight.w800)),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text('Заходите каждый день: пропуск — и серия начнётся заново.', textAlign: TextAlign.center, style: TextStyle(color: d.textMuted, fontSize: 13)),
+        ],
+      ),
+      actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Забрать'))],
     );
   }
 }

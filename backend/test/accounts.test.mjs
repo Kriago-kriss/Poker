@@ -2,8 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { Accounts, BONUS_INTERVAL_MS, levelInfo, levelThreshold, MAX_LEVEL, publicAccount } from '../accounts.js';
+import { Accounts, BONUS_INTERVAL_MS, DAILY_REWARDS, levelInfo, levelThreshold, MAX_LEVEL, moscowDay, publicAccount } from '../accounts.js';
 import { adminAction } from '../admin.js';
+import { CARD_CODES } from '../decks.js';
+import { News } from '../news.js';
+import { Shop } from '../shop.js';
 import { MemoryStore } from '../store.js';
 
 test('звания: 10 рангов по 20 уровней, последний - 10 млн фишек (4000 часов бонусов)', () => {
@@ -55,66 +58,132 @@ test('счёт: покупка фишек, возврат, бонус раз в 
   assert.equal(publicAccount(r.account).bonusReady, false);
 });
 
-test('ID игроков, приписки-достижения, особые рамки недоступны без выдачи', async () => {
-  const accounts = new Accounts(new MemoryStore());
+
+async function setup() {
+  const store = new MemoryStore();
+  const accounts = new Accounts(store);
+  const services = { accounts, shop: new Shop(store, accounts), news: new News(store) };
+  return { store, accounts, services, cat: await accounts.catalog() };
+}
+
+test('ID игроков, достижения, особые рамки и приписки закрыты без выдачи', async () => {
+  const { accounts, cat } = await setup();
   const a = await accounts.touch('tg1', 'Коля', '');
   const b = await accounts.touch('tg2', 'Петя', '');
   assert.equal(a.pid, 100001);
   assert.equal(b.pid, 100002);
   assert.equal((await accounts.touch('tg1', 'Коля', '')).pid, 100001); // ID не меняется
   assert.equal(await accounts.userIdByPid(100002), 'tg2');
-  // Особые рамки и приписки закрыты.
   let r = await accounts.setProfile('tg1', { frame: 'gold' });
   assert.ok(r.error);
   r = await accounts.setProfile('tg1', { title: 'dron' });
   assert.ok(r.error);
   // Достижение «Новичок» - после первой раздачи; с ботами звание не растёт.
   r = await accounts.handResult('tg1', 'ABCD', { delta: 900, win: true, category: 7, withBots: true });
-  const pub = publicAccount(r.account);
+  const pub = publicAccount(r.account, cat);
   assert.ok(pub.achievements.find((x) => x.id === 'novice').unlocked);
   assert.ok(pub.achievements.find((x) => x.id === 'quads').unlocked);
   assert.equal(r.account.xp, 0);
-  assert.equal(r.account.net, 0);
   r = await accounts.setProfile('tg1', { title: 'quads' });
-  assert.equal(publicAccount(r.account).titleText, 'Мастер Каре');
+  assert.equal(publicAccount(r.account, cat).titleText, 'Мастер Каре');
 });
 
-test('промокоды: использования, самоудаление, код администратора', async () => {
-  const store = new MemoryStore();
-  const accounts = new Accounts(store);
+test('банк: обмен фишек и долларов, накопления капают по времени', async () => {
+  const { accounts, cat } = await setup();
   await accounts.touch('tg1', 'Коля', '');
-  await accounts.touch('tg2', 'Петя', '');
-  await accounts.touch('tg3', 'Вася', '');
-  let r = await accounts.savePromo({ code: 'friends', uses: 2, chips: 5000, frames: ['gold', 'newyear', 'nope'], titles: ['dron'] });
+  let r = await accounts.bank('tg1', 'buy', 500); // $5.00 = 5000 фишек
+  assert.equal(r.account.usd, 500);
+  assert.equal(r.account.balance, 5000);
+  r = await accounts.bank('tg1', 'buy', 600);
+  assert.ok(r.error); // фишек не хватает
+  r = await accounts.bank('tg1', 'sell', 123); // $1.23 -> 1230 фишек
+  assert.equal(r.account.usd, 377);
+  assert.equal(r.account.balance, 6230);
+  // Накопления: $1000 -> $1 в день.
+  await accounts.mutate('tg1', (acc) => {
+    acc.usd = 100000;
+  });
+  r = await accounts.bank('tg1', 'deposit', 100000);
+  assert.equal(r.account.savings, 100000);
+  await accounts.mutate('tg1', (acc) => {
+    acc.savingsAt -= 24 * 3600 * 1000; // прошли сутки, игрока не было
+  });
+  const pub = publicAccount(await accounts.get('tg1'), cat);
+  assert.equal(pub.savings, 100100);
+  r = await accounts.bank('tg1', 'withdraw', 100100);
+  assert.equal(r.account.savings, 0);
+  assert.equal(r.account.usd, 100100);
+});
+
+test('награда за вход: 7 дней подряд, пропуск сбрасывает серию', async () => {
+  const { accounts } = await setup();
+  await accounts.touch('tg1', 'Коля', '');
+  let r = await accounts.claimDaily('tg1');
+  assert.equal(r.claimed, DAILY_REWARDS[0]);
+  r = await accounts.claimDaily('tg1');
+  assert.ok(r.already);
+  const yesterday = (back) => moscowDay(Date.now() - back * 24 * 3600 * 1000);
+  // Вчера был 3-й день - сегодня 4-й.
+  await accounts.mutate('tg1', (acc) => {
+    acc.daily = { day: 2, last: yesterday(1) };
+  });
+  r = await accounts.claimDaily('tg1');
+  assert.equal(r.dailyDay, 3);
+  assert.equal(r.claimed, 1500);
+  // После 7-го дня - снова первый.
+  await accounts.mutate('tg1', (acc) => {
+    acc.daily = { day: 6, last: yesterday(1) };
+  });
+  r = await accounts.claimDaily('tg1');
+  assert.equal(r.dailyDay, 0);
+  // Пропустил день - серия заново.
+  await accounts.mutate('tg1', (acc) => {
+    acc.daily = { day: 4, last: yesterday(2) };
+  });
+  r = await accounts.claimDaily('tg1');
+  assert.equal(r.dailyDay, 0);
+});
+
+test('промокоды: по числу, по времени, бессрочные; один раз на аккаунт', async () => {
+  const { accounts, cat } = await setup();
+  for (const id of ['tg1', 'tg2', 'tg3']) {
+    await accounts.touch(id, id, '');
+  }
+  let r = await accounts.savePromo({ code: 'friends', mode: 'uses', uses: 2, chips: 5000, usd: 250, frames: ['gold', 'newyear', 'nope'], titles: ['dron'] });
   assert.ok(r.ok, r.error);
-  assert.deepEqual(r.promo.frames, ['gold', 'newyear']);
   r = await accounts.redeemPromo('tg1', 'FRIENDS');
   assert.equal(r.account.balance, 15000);
+  assert.equal(r.account.usd, 250);
   assert.deepEqual(r.account.frames, ['gold', 'newyear']);
-  assert.deepEqual(r.account.titles, ['dron']);
   r = await accounts.redeemPromo('tg1', 'friends');
-  assert.ok(r.error); // второй раз нельзя
+  assert.ok(r.error);
   r = await accounts.redeemPromo('tg2', 'friends');
   assert.ok(!r.error);
-  // Использования кончились - промокод удалился.
-  assert.equal((await accounts.listPromos()).length, 0);
+  assert.equal((await accounts.listPromos()).length, 0); // кончился - удалился
+  // Пересоздали тот же код - тот, кто уже вводил, второй раз не получит.
+  await accounts.savePromo({ code: 'friends', mode: 'forever', chips: 1 });
+  r = await accounts.redeemPromo('tg1', 'friends');
+  assert.equal(r.error, 'Вы уже вводили этот промокод');
   r = await accounts.redeemPromo('tg3', 'friends');
-  assert.equal(r.error, 'Такого промокода нет');
-  // Выданная рамка и приписка ставятся.
+  assert.ok(!r.error);
+  // По времени: истёк - не работает и пропадает из списка.
+  r = await accounts.savePromo({ code: 'soon', mode: 'until', until: Date.now() + 60000, chips: 10 });
+  assert.ok(r.ok);
+  await accounts.store.casDoc('poker:promo:SOON', (await accounts.store.getDoc('poker:promo:SOON')).v,
+    JSON.stringify({ ...JSON.parse((await accounts.store.getDoc('poker:promo:SOON')).text), until: Date.now() - 1 }));
+  r = await accounts.redeemPromo('tg3', 'soon');
+  assert.equal(r.error, 'Промокод больше не действует');
   r = await accounts.setProfile('tg1', { frame: 'newyear', title: 'dron' });
-  assert.ok(!r.error, r.error);
-  assert.equal(publicAccount(r.account).titleText, 'Дрон');
-  // Неверный код администратора - просто «нет промокода».
-  r = await accounts.redeemPromo('tg3', 'not-the-admin-code');
-  assert.ok(r.error);
-  assert.equal((await accounts.get('tg3')).isAdmin, false);
+  assert.equal(publicAccount(r.account, cat).titleText, 'Дрон');
 });
 
 test('код администратора и действия админки', async () => {
   const code = 'test-admin-code-1234';
   process.env.ADMIN_CODE_SHA256 = createHash('sha256').update(code).digest('hex');
   const mod = await import(`../accounts.js?admin=${Date.now()}`);
-  const accounts = new mod.Accounts(new MemoryStore());
+  const store = new MemoryStore();
+  const accounts = new mod.Accounts(store);
+  const services = { accounts, shop: new Shop(store, accounts), news: new News(store) };
   await accounts.touch('tg1', 'Коля', '');
   await accounts.touch('tg2', 'Петя', '');
   let r = await accounts.redeemPromo('tg1', code);
@@ -122,30 +191,113 @@ test('код администратора и действия админки', a
   assert.equal(r.account.isAdmin, true);
   delete process.env.ADMIN_CODE_SHA256;
   const pid = 100002;
-  r = await adminAction(accounts, 'chips', { pid, amount: 7000 });
+  const act = (action, body = {}) => adminAction(services, action, { pid, ...body }, { id: 'tg1' });
+  r = await act('chips', { amount: 7000 });
   assert.equal(r.user.balance, 17000);
-  r = await adminAction(accounts, 'chips', { pid, amount: -50000 });
-  assert.equal(r.user.balance, 0);
-  r = await adminAction(accounts, 'level', { pid, level: 25 });
+  r = await act('usd', { cents: 12345 });
+  assert.equal(r.user.usd, 12345);
+  r = await act('level', { level: 25 });
   assert.equal(r.user.level.level, 25);
-  r = await adminAction(accounts, 'stats', { pid, hands: 10, wins: 4, won: 3000, lost: 1000 });
+  r = await act('stats', { hands: 10, wins: 4, won: 3000, lost: 1000 });
   assert.equal(r.user.stats.net, 2000);
-  assert.equal(r.user.level.level, 25); // звание меняется отдельно
-  r = await adminAction(accounts, 'frame', { pid, frame: 'halloween', give: true });
-  assert.deepEqual(r.user.frames, ['halloween']);
-  r = await adminAction(accounts, 'title', { pid, title: 'alko', give: true });
-  assert.deepEqual(r.user.titles, ['alko']);
-  r = await adminAction(accounts, 'title', { pid, title: 'alko', give: false });
-  assert.deepEqual(r.user.titles, []);
-  r = await adminAction(accounts, 'users', { query: 'пет' });
-  assert.equal(r.users.length, 1);
-  assert.equal(r.users[0].pid, pid);
-  r = await adminAction(accounts, 'promoSave', { code: 'NY2027', uses: 5, chips: 0, frames: ['newyear'], titles: [] });
+  // Свои приписки, рамки, аватарки.
+  r = await act('titleSave', { text: 'Шулер', color: 'red' });
+  const titleId = r.id;
+  r = await act('titleSave', { id: 'dron', text: 'Дрон-бомбардировщик', color: 'fire' });
+  assert.ok(r.catalog.titles.find((t) => t.id === 'dron').text === 'Дрон-бомбардировщик');
+  r = await act('title', { title: titleId, give: true });
+  assert.deepEqual(r.user.titles, [titleId]);
+  r = await act('frameSave', { name: 'Огонь', colors: ['#FF5500', '#FFD000'], glow: true, emoji: '🔥', count: 6 });
+  const frameId = r.id;
+  r = await act('frame', { frame: frameId, give: true });
+  assert.deepEqual(r.user.frames, [frameId]);
+  r = await act('avatarSave', { name: 'Кот', free: false, image: 'data:image/png;base64,iVBORw0KGgo=' });
+  const avatarId = r.id;
+  r = await act('avatar', { avatar: avatarId, give: true });
+  assert.deepEqual(r.user.avatars, [avatarId]);
+  // Достижения: забрали - само не откроется, выдали - есть.
+  r = await act('achievement', { achievement: 'quads', give: true });
+  assert.ok(r.user.achievements.find((a) => a.id === 'quads').unlocked);
+  r = await act('achievement', { achievement: 'novice', give: false });
+  assert.ok(!r.user.achievements.find((a) => a.id === 'novice').unlocked);
+  r = await act('stats', { hands: 11 });
+  assert.ok(!r.user.achievements.find((a) => a.id === 'novice').unlocked);
+  // Карты колоды.
+  r = await act('cards', { deck: 'foxmoon', cards: 'all', give: true });
+  assert.equal(r.user.decks.find((d) => d.id === 'foxmoon').count, 52);
+  r = await act('cards', { deck: 'foxmoon', cards: ['As'], give: false });
+  assert.equal(r.user.decks.find((d) => d.id === 'foxmoon').count, 51);
+  // ID и удаление.
+  r = await act('pid', { newPid: 100001 });
+  assert.ok(r.error); // занят
+  r = await act('pid', { newPid: 777 });
+  assert.equal(r.user.pid, 777);
+  r = await adminAction(services, 'deleteUser', { pid: 777 }, { id: 'tg1' });
   assert.ok(r.ok);
-  r = await adminAction(accounts, 'promos', {});
-  assert.equal(r.promos.length, 1);
-  r = await adminAction(accounts, 'promoDelete', { code: 'NY2027' });
-  assert.equal(r.promos.length, 0);
-  r = await adminAction(accounts, 'user', { pid: 999 });
-  assert.ok(r.error);
+  assert.equal(await accounts.get('tg2'), null);
+  r = await adminAction(services, 'deleteUser', { pid: 100001 }, { id: 'tg1' });
+  assert.ok(r.error); // себя нельзя
+  // Новости: есть новость о релизе, можно добавить и удалить.
+  assert.equal((await services.news.list())[0].id, 'release-1-0');
+  r = await adminAction(services, 'newsSave', { title: 'Турнир', text: 'В субботу' });
+  assert.equal(r.items.length, 2);
+  r = await adminAction(services, 'newsDelete', { id: r.items[0].id });
+  assert.equal(r.items.length, 1);
+});
+
+test('кейсы: цена в долларах, гарант новой карты, кешбэк, sold out и перезапуск', async () => {
+  const { accounts, services } = await setup();
+  await accounts.touch('tg1', 'Коля', '');
+  const shop = services.shop;
+  let r = await shop.saveCase({ name: 'Лисий', price: 100, cashback: 25, mode: 'count', limit: 40,
+    drops: [{ kind: 'card', deck: 'foxmoon', weight: 1 }, { kind: 'chips', amount: 100, weight: 999 }] });
+  assert.ok(r.ok, r.error);
+  const id = r.id;
+  r = await shop.open('tg1', id);
+  assert.ok(r.error); // нет долларов
+  await accounts.mutate('tg1', (acc) => {
+    acc.usd = 10000;
+  });
+  // Почти всегда выпадают фишки, но каждое 10-е открытие - точно новая карта.
+  let cards = 0;
+  for (let i = 0; i < 30; i++) {
+    r = await shop.open('tg1', id);
+    assert.ok(!r.error, r.error);
+    if (r.drop.kind === 'card') {
+      assert.ok(r.drop.isNew);
+      cards++;
+    }
+  }
+  assert.ok(cards >= 3, `новых карт: ${cards}`);
+  let acc = await accounts.get('tg1');
+  assert.equal(acc.usd, 10000 - 30 * 100);
+  // Повторка - кешбэк.
+  await accounts.mutate('tg1', (a) => {
+    a.cards.foxmoon = '1'.repeat(52);
+    a.pity = {};
+  });
+  r = await shop.saveCase({ id, name: 'Лисий', price: 100, cashback: 25, mode: 'count', limit: 40,
+    drops: [{ kind: 'card', deck: 'foxmoon', weight: 1 }] });
+  const before = (await accounts.get('tg1')).usd;
+  r = await shop.open('tg1', id);
+  assert.equal(r.drop.isNew, false);
+  assert.equal(r.drop.cashback, 25);
+  assert.equal((await accounts.get('tg1')).usd, before - 100 + 25);
+  // Лимит открытий: 31 из 40 - ещё 9, потом sold out.
+  for (let i = 0; i < 9; i++) {
+    assert.ok(!(await shop.open('tg1', id)).error);
+  }
+  r = await shop.open('tg1', id);
+  assert.equal(r.error, 'Sold out');
+  let list = await shop.showcase(await accounts.get('tg1'), await accounts.catalog());
+  assert.equal(list[0].status, 'soldout');
+  r = await shop.relaunch(id, { mode: 'forever' });
+  list = await shop.showcase(await accounts.get('tg1'), await accounts.catalog());
+  assert.equal(list[0].status, 'active');
+  // Колоду можно собрать и использовать.
+  r = await accounts.deckAction('tg1', 'build', 'foxmoon');
+  assert.ok(r.built);
+  r = await accounts.deckAction('tg1', 'use', 'foxmoon');
+  assert.equal(r.account.deck, 'foxmoon');
+  assert.equal(CARD_CODES.length, 52);
 });

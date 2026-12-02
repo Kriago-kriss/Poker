@@ -316,12 +316,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     currentAccount.addListener(onAccount);
+    currentCatalog.addListener(onAccount);
     accountRequest('get');
+    loadCatalog();
   }
 
   @override
   void dispose() {
     currentAccount.removeListener(onAccount);
+    currentCatalog.removeListener(onAccount);
     super.dispose();
   }
 
@@ -398,7 +401,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 Text(a.name, style: TextStyle(color: d.text, fontSize: 24, fontWeight: FontWeight.w900)),
                 if (a.titleText.isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  TitleChip(text: a.titleText, fontSize: 13, special: isSpecialTitleText(a.titleText)),
+                  TitleChip(text: a.titleText, fontSize: 13, special: isSpecialTitleText(a.titleText), color: a.titleColor),
                 ],
                 if (a.pid > 0)
                   GestureDetector(
@@ -596,6 +599,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
         child: AvatarView(spec: 'api/avatar?u=${a.id}', name: a.name, size: 56),
       ));
     }
+    // Аватарки администратора: общие - у всех, особые - из кейсов и промокодов.
+    for (AvatarItem item in currentCatalog.value.avatars) {
+      bool owned = item.free || a.avatars.contains(item.id);
+      String spec = 'av:${item.id}';
+      tiles.add(pickTile(
+        d,
+        selected: a.avatarChoice == spec,
+        onTap: owned
+            ? () => save({'avatar': spec})
+            : () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Аватарка «${item.name}» — из кейса или по промокоду'))),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            AvatarView(spec: item.url, name: item.name, size: 56, dimmed: !owned),
+            if (!owned) Icon(Icons.lock_rounded, color: d.text, size: 20),
+          ],
+        ),
+      ));
+    }
     for (int i = 0; i < avatarIcons.length; i++) {
       String spec = 'icon:$i';
       tiles.add(pickTile(
@@ -610,7 +632,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Widget buildFramePicker(PokerDesign d, AccountInfo a) {
     List<Widget> tiles = [];
-    for (FrameInfo f in allFrames) {
+    List<FrameInfo> frames = [...allFrames, for (FrameItem c in currentCatalog.value.frames) FrameInfo(c.id, c.name, 1, grant: true)];
+    for (FrameInfo f in frames) {
       bool owned = !f.grant || a.frames.contains(f.id);
       // Особые рамки, которых нет, не показываем вперемешку - только замком в конце.
       bool locked = !owned || a.level < f.minLevel;
@@ -628,7 +651,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           SizedBox(
             width: 70,
             child: Text(
-              !owned ? '${f.title}\nпромокод' : (locked ? 'с ${f.minLevel} ур.' : f.title),
+              !owned ? '${f.title}\nкейс/промокод' : (locked ? 'с ${f.minLevel} ур.' : f.title),
               textAlign: TextAlign.center,
               maxLines: 2,
               style: TextStyle(color: locked ? d.textMuted : d.text, fontSize: 11, height: 1.1),
@@ -680,8 +703,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     List<Widget> special = [
       option('', Text('Без приписки', style: TextStyle(color: d.text, fontSize: 13, fontWeight: FontWeight.w700))),
-      for (MapEntry<String, String> t in specialTitles.entries)
-        if (a.titles.contains(t.key)) option(t.key, TitleChip(text: t.value, fontSize: 13, special: true)),
+      for (TitleItem t in currentCatalog.value.titles)
+        if (a.titles.contains(t.id)) option(t.id, TitleChip(text: t.text, fontSize: 13, special: true, color: t.color)),
     ];
     List<Widget> achievements = [];
     for (AchievementInfo ach in a.achievements) {

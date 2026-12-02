@@ -15,6 +15,18 @@ class ScreenBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     PokerDesign d = designOf(context);
+    if (d.fullFelt) {
+      // «Релиз»: сукно с лёгкой фактурой на весь экран.
+      return Container(
+        color: d.background,
+        child: Stack(
+          children: [
+            const Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: FeltTexturePainter())))),
+            Positioned.fill(child: child),
+          ],
+        ),
+      );
+    }
     if (!d.goldFrame) {
       return Container(color: d.background, child: child);
     }
@@ -94,10 +106,12 @@ class _PokerButtonState extends State<PokerButton> {
     List<Widget> row = [];
     if (icon != null) {
       row.add(Icon(icon, color: foreground, size: fontSize + 4));
-      row.add(const SizedBox(width: 10));
+      if (label.isNotEmpty) {
+        row.add(const SizedBox(width: 10));
+      }
     }
     // Длинная надпись уменьшается, чтобы влезть в кнопку целиком.
-    row.add(Flexible(
+    if (label.isNotEmpty) row.add(Flexible(
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Text(
@@ -485,4 +499,32 @@ class ChipStack extends StatelessWidget {
       painter: _ChipStackPainter(mains, stripes, spade),
     );
   }
+}
+
+// Фактура сукна: мелкие светлые и тёмные точки (всегда одинаковые).
+class FeltTexturePainter extends CustomPainter {
+  const FeltTexturePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    Paint light = Paint()..color = const Color(0x0EFFFFFF);
+    Paint dark = Paint()..color = const Color(0x12000000);
+    int seed = 12345;
+    int next() {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed;
+    }
+    int count = (size.width * size.height / 90).round().clamp(0, 12000);
+    for (int i = 0; i < count; i++) {
+      double x = (next() % 10000) / 10000 * size.width;
+      double y = (next() % 10000) / 10000 * size.height;
+      canvas.drawCircle(Offset(x, y), 0.6 + (next() % 10) / 12, i.isEven ? light : dark);
+    }
+    // Чуть темнее по краям.
+    Rect r = Offset.zero & size;
+    canvas.drawRect(r, Paint()..shader = const RadialGradient(radius: 1.0, colors: [Color(0x00000000), Color(0x26000000)]).createShader(r));
+  }
+
+  @override
+  bool shouldRepaint(covariant FeltTexturePainter oldDelegate) => false;
 }

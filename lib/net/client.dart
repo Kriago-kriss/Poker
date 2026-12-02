@@ -53,6 +53,7 @@ class PokerClient {
   void Function(String message)? onFatal; // стол не найден, нас убрали и т.п.
   void Function(bool connected)? onConnectionChanged;
   void Function(int attempt)? onRetrying; // подключиться не вышло, пробуем снова
+  void Function(Map<String, dynamic> info)? onFull; // мест нет: заменить бота или смотреть
 
   PokerClient({required this.url, required this.hello, required this.enter});
 
@@ -185,7 +186,16 @@ class PokerClient {
       onFatal?.call((msg['message'] ?? '').toString());
     } else if (type == 'left') {
       close();
+    } else if (type == 'full') {
+      markConnected(s);
+      onFull?.call(msg);
     }
+  }
+
+  // Войти по-другому: смотреть, заменить бота, сесть на свободное место.
+  void rejoin(Map<String, dynamic> newEnter) {
+    enter = newEnter;
+    socket?.send(jsonEncode(newEnter));
   }
 
   void handleClose(GameSocket s) {

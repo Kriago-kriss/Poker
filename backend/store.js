@@ -181,8 +181,10 @@ export class RedisStore {
     }
   }
 
-  async setNX(key, value, ttlMs) {
-    return (await this.cmd.set(key, value, 'PX', ttlMs, 'NX')) === 'OK';
+  // ttlMs = 0 - без срока.
+  async setNX(key, value, ttlMs = 0) {
+    const r = ttlMs > 0 ? await this.cmd.set(key, value, 'PX', ttlMs, 'NX') : await this.cmd.set(key, value, 'NX');
+    return r === 'OK';
   }
 
   async del(key) {
@@ -335,7 +337,7 @@ export class MemoryStore {
     this.write(key, value, ttlMs);
   }
 
-  async setNX(key, value, ttlMs) {
+  async setNX(key, value, ttlMs = 0) {
     if (this.read(key) !== null) {
       return false;
     }

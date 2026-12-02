@@ -177,7 +177,7 @@ export function evaluateFive(five) {
 const PLAYER_FIELDS = ['id', 'name', 'seat', 'stack', 'connected', 'sittingOut', 'leaving', 'rebuys',
   'timeouts', 'avatar', 'inHand', 'folded', 'allIn', 'bet', 'totalBet', 'acted', 'raiseBlocked',
   'cards', 'lastAction', 'showCards', 'handName', 'handScore', 'wonLastHand', 'handStack', 'revealed',
-  'bestCards', 'coreCards', 'frame', 'level', 'title', 'bot', 'handCategory'];
+  'bestCards', 'coreCards', 'frame', 'level', 'title', 'titleColor', 'bot', 'handCategory', 'skin'];
 
 export function newPlayer(id, name, seat, stack) {
   return {
@@ -211,6 +211,8 @@ export function newPlayer(id, name, seat, stack) {
     frame: '', // рамка аватарки
     level: 0, // уровень звания
     title: '', // приписка под именем
+    titleColor: '', // цвет приписки
+    skin: 'classic', // колода игрока (как выглядят карты)
     bot: null, // у бота - его характер { tight, aggro, bluff }
     handCategory: -1, // 0..8 - старшая карта .. стрит-флеш
   };
@@ -219,7 +221,7 @@ export function newPlayer(id, name, seat, stack) {
 const TABLE_FIELDS = ['smallBlind', 'bigBlind', 'startStack', 'turnSeconds', 'stage', 'gameStarted',
   'paused', 'showdown', 'runout', 'deck', 'board', 'handNumber', 'handSmallBlind', 'handBigBlind',
   'dealerSeat', 'smallBlindSeat', 'bigBlindSeat', 'turnSeat', 'turnCounter', 'currentBet', 'minRaise',
-  'log', 'lastResults', 'nameTakeover'];
+  'log', 'lastResults', 'nameTakeover', 'skin', 'skinChosen'];
 
 export class PokerTable {
   constructor({ smallBlind, bigBlind, startStack, turnSeconds }) {
@@ -249,6 +251,8 @@ export class PokerTable {
     this.log = [];
     this.lastResults = [];
     this.nameTakeover = true;
+    this.skin = 'classic'; // колода, которой играют за столом
+    this.skinChosen = false;
   }
 
   toJSON() {
@@ -521,6 +525,13 @@ export class PokerTable {
       if (p.inHand) {
         count++;
       }
+    }
+
+    // Первая раздача: колода стола - случайная из колод игроков.
+    if (!this.skinChosen) {
+      const skins = this.players.filter((p) => p.inHand && !p.bot).map((p) => p.skin || 'classic');
+      this.skin = skins.length ? skins[Math.floor(Math.random() * skins.length)] : 'classic';
+      this.skinChosen = true;
     }
 
     const inHand = (p) => p.inHand;
@@ -904,6 +915,12 @@ export class PokerTable {
       p.bet = 0;
     }
 
+    // Дальше играем колодой победителя; при ничьей колода остаётся прежней.
+    const winnersOfHand = this.players.filter((p) => p.wonLastHand > 0);
+    if (winnersOfHand.length === 1) {
+      this.skin = winnersOfHand[0].skin || 'classic';
+    }
+
     this.lastResults = [];
     for (const p of this.players) {
       if (p.wonLastHand > 0) {
@@ -953,6 +970,7 @@ export class PokerTable {
         frame: p.frame,
         level: p.level,
         title: p.title || '',
+        titleColor: p.titleColor || '',
         bot: p.bot !== null && p.bot !== undefined,
         hasCards: p.inHand && !p.folded && p.cards.length > 0,
         cards: cardCodes,
@@ -999,6 +1017,7 @@ export class PokerTable {
       showdown: this.showdown,
       runout: this.runout,
       board: this.board.slice(),
+      skin: this.skin || 'classic',
       pot: total - this.betsOnTable(),
       potTotal: total,
       currentBet: this.currentBet,

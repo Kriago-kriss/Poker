@@ -81,6 +81,7 @@ class _TableScreenState extends State<TableScreen> {
     client.onState = handleState;
     client.onError = showMessage;
     client.onFatal = handleFatal;
+    client.onFull = handleFull;
     client.onRetrying = (int attempt) {
       if (mounted) {
         setState(() {
@@ -268,6 +269,46 @@ class _TableScreenState extends State<TableScreen> {
     }
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  // Стол полный: заменить бота (если есть) или смотреть игру.
+  Future<void> handleFull(Map<String, dynamic> info) async {
+    if (!mounted || leaving) {
+      return;
+    }
+    int bots = (info['bots'] ?? 0) as int;
+    int watchers = (info['watchers'] ?? 0) as int;
+    int maxWatchers = (info['maxWatchers'] ?? 3) as int;
+    String code = (info['code'] ?? '').toString();
+    String? choice = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('За столом нет мест'),
+          content: Text(bots > 0
+              ? 'Можно заменить одного из ботов ($bots) — сядете со следующей раздачи. Или просто посмотреть игру (зрителей $watchers из $maxWatchers).'
+              : 'Можно посмотреть игру: зрителей $watchers из $maxWatchers. Когда место освободится — сядете за стол.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop('back'), child: const Text('Назад')),
+            if (watchers < maxWatchers)
+              TextButton(onPressed: () => Navigator.of(dialogContext).pop('watch'), child: const Text('Смотреть')),
+            if (bots > 0)
+              TextButton(onPressed: () => Navigator.of(dialogContext).pop('replace'), child: const Text('Заменить бота')),
+          ],
+        );
+      },
+    );
+    if (!mounted) {
+      return;
+    }
+    if (choice == 'watch' || choice == 'replace') {
+      client.rejoin({'type': 'join', 'code': code, 'mode': choice});
+      return;
+    }
+    leaving = true;
+    client.close();
+    Navigator.of(context).pop();
   }
 
   Future<void> handleFatal(String message) async {
@@ -704,7 +745,10 @@ class _TableScreenState extends State<TableScreen> {
           ],
         ),
         body: ScreenBackground(
-          child: SafeArea(child: buildBody()),
+          child: SafeArea(
+            // Карты стола рисуются колодой, которой сейчас играют.
+            child: DeckSkin(skin: (s?['skin'] ?? 'classic').toString(), child: buildBody()),
+          ),
         ),
       ),
     );
@@ -855,7 +899,12 @@ class _TableScreenState extends State<TableScreen> {
                     )
                   else if (((p['title'] ?? '') as String).isNotEmpty) ...[
                     const SizedBox(height: 3),
-                    TitleChip(text: p['title'] as String, fontSize: 11, special: isSpecialTitleText(p['title'] as String)),
+                    TitleChip(
+                      text: p['title'] as String,
+                      fontSize: 11,
+                      special: isSpecialTitleText(p['title'] as String),
+                      color: (p['titleColor'] ?? '').toString(),
+                    ),
                   ],
                 ],
               ),
@@ -1024,7 +1073,7 @@ class _TableScreenState extends State<TableScreen> {
     return result;
   }
 
-  Color myGlow(PokerDesign d) => d.goldFrame ? d.accentLight : d.accent;
+  Color myGlow(PokerDesign d) => d.comboHighlight ?? (d.goldFrame ? d.accentLight : d.accent);
   static const Color winGlow = Color(0xFFFFD54F);
 
   Widget buildTable(Map<String, dynamic> s, Map<String, dynamic>? me, BoxConstraints constraints) {
@@ -1562,7 +1611,9 @@ class _TableScreenState extends State<TableScreen> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: isSpecialTitleText(p['title'] as String) ? const Color(0xFFFFC45C) : const Color(0xFF9BE7FF),
+                color: titleTextColor((p['titleColor'] ?? '').toString().isEmpty
+                    ? (isSpecialTitleText(p['title'] as String) ? 'gold' : 'blue')
+                    : p['titleColor'] as String),
                 fontSize: 9.5,
                 fontWeight: FontWeight.w700,
                 height: 1.1,
@@ -1780,10 +1831,61 @@ class _TableScreenState extends State<TableScreen> {
     return handName;
   }
 
+  // Зритель: смотрит игру, может сесть на свободное место или заменить бота.
+  Widget buildWatcherPanel(Map<String, dynamic> s) {
+    PokerDesign d = designOf(context);
+    int free = (s['seatsFree'] ?? 0) as int;
+    int bots = (s['botsCount'] ?? 0) as int;
+    List<dynamic> watchers = (s['watchers'] as List<dynamic>?) ?? const [];
+    int maxWatchers = (s['maxWatchers'] ?? 3) as int;
+    String code = (s['code'] ?? '').toString();
+    String status;
+    Widget? button;
+    if (s['pending'] == true) {
+      status = 'Вы заменили бота — сядете со следующей раздачи';
+    } else if (free > 0) {
+      status = 'Есть свободное место';
+      button = AccentButton(label: 'Сесть', height: 48, fontSize: 17, onPressed: () => client.rejoin({'type': 'join', 'code': code, 'mode': 'seat'}));
+    } else if (bots > 0) {
+      status = 'Мест нет, но можно заменить бота';
+      button = AccentButton(label: 'Заменить бота', height: 48, fontSize: 16, onPressed: () => client.rejoin({'type': 'join', 'code': code, 'mode': 'replace'}));
+    } else {
+      status = 'Мест нет — ждём, когда кто-то выйдет';
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+        decoration: BoxDecoration(
+          color: d.surface.withAlpha(230),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: d.surfaceBorder),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.visibility_rounded, color: d.accent2),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Вы смотрите игру', style: TextStyle(color: d.text, fontSize: 16, fontWeight: FontWeight.w800)),
+                  Text('$status · зрителей ${watchers.length}/$maxWatchers', style: TextStyle(color: d.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+            if (button != null) ...[const SizedBox(width: 8), SizedBox(width: 140, child: button)],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget buildBottomArea(Map<String, dynamic> s, Map<String, dynamic>? me) {
     PokerDesign d = designOf(context);
     if (me == null) {
-      return const SizedBox(height: 8);
+      return s['watching'] == true ? buildWatcherPanel(s) : const SizedBox(height: 8);
     }
     Map<String, dynamic>? actions = s['actions'] as Map<String, dynamic>?;
     String handName = '';
@@ -1990,6 +2092,42 @@ class _TableScreenState extends State<TableScreen> {
       return Column(mainAxisSize: MainAxisSize.min, children: column);
     }
 
+    if (d.lightActionBar) {
+      // «Релиз»: белая панель с тремя кнопками, как в мобильных покер-румах.
+      String callText = canCheck ? 'Чек' : (callAmount >= myStack ? 'Олл-ин' : 'Колл');
+      String callSub = canCheck ? '' : formatChips(callAmount);
+      List<Widget> items = [
+        if (!canCheck) lightActionButton(Icons.close_rounded, 'Пас', '', () => client.sendAction('fold', 0)),
+        lightActionButton(Icons.check_rounded, callText, callSub, () => client.sendAction(canCheck ? 'check' : 'call', 0)),
+        if (canRaise)
+          lightActionButton(
+            Icons.arrow_upward_rounded,
+            maxTo <= minTo ? 'Олл-ин' : (isFirstBet ? 'Ставка' : 'Рейз'),
+            maxTo <= minTo ? formatChips(maxTo) : formatChips(minTo),
+            () {
+              if (maxTo <= minTo) {
+                client.sendAction('allin', 0);
+              } else {
+                setState(() {
+                  raiseOpen = true;
+                  raiseValue = minTo.toDouble();
+                });
+              }
+            },
+          ),
+      ];
+      column.add(Container(
+        height: 64,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: const [BoxShadow(color: Color(0x44000000), blurRadius: 10, offset: Offset(0, 3))],
+        ),
+        child: Row(children: items),
+      ));
+      return Column(mainAxisSize: MainAxisSize.min, children: column);
+    }
+
     List<Widget> buttons = [];
     if (!canCheck) {
       buttons.add(Expanded(
@@ -2062,6 +2200,27 @@ class _TableScreenState extends State<TableScreen> {
     }
     column.add(Row(children: buttons));
     return Column(mainAxisSize: MainAxisSize.min, children: column);
+  }
+
+  Widget lightActionButton(IconData icon, String label, String sub, VoidCallback onTap) {
+    const Color red = Color(0xFFD9443A);
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () {
+          telegramHaptic('light');
+          onTap();
+        },
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: red, size: 26),
+            Text(label, style: const TextStyle(color: red, fontSize: 14, fontWeight: FontWeight.w600, height: 1.1)),
+            if (sub.isNotEmpty) Text(sub, style: const TextStyle(color: Color(0xFF8A8A8A), fontSize: 12, height: 1.1)),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget quickButton(String label, int amount, int minTo, int maxTo) {
@@ -2161,6 +2320,9 @@ class TablePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (d.fullFelt) {
+      return; // «Релиз»: стол - весь экран
+    }
     Rect outer = Offset.zero & size;
     // Тень под столом.
     canvas.drawOval(

@@ -8,7 +8,9 @@ import 'widgets.dart';
 
 // Настройки нового стола. Стол создаётся на сервере, а друзья входят по его коду.
 class CreateTableScreen extends StatefulWidget {
-  const CreateTableScreen({super.key});
+  final bool publicDefault; // открыли из вкладки «Комнаты»
+
+  const CreateTableScreen({super.key, this.publicDefault = false});
 
   @override
   State<CreateTableScreen> createState() => _CreateTableScreenState();
@@ -20,11 +22,13 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
   final TextEditingController smallBlindController = TextEditingController(text: '10');
   final TextEditingController bigBlindController = TextEditingController(text: '20');
   int turnSeconds = 30;
+  bool isPublic = false;
 
   @override
   void initState() {
     super.initState();
-    tableNameController.text = 'Стол друзей';
+    isPublic = widget.publicDefault;
+    tableNameController.text = isPublic ? 'Открытый стол' : 'Стол друзей';
   }
 
   @override
@@ -65,6 +69,7 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
         'bigBlind': bigBlind,
         'startStack': stack,
         'turnSeconds': turnSeconds,
+        'public': isPublic,
       }),
     ));
   }
@@ -155,7 +160,28 @@ class _CreateTableScreenState extends State<CreateTableScreen> {
                   timeChip(0, 'Без лимита'),
                 ],
               ),
-              const SizedBox(height: 30),
+              const SizedBox(height: 18),
+              Panel(
+                padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: isPublic,
+                  activeThumbColor: d.goldFrame ? d.accentLight : d.accent,
+                  title: Text('Публичная комната', style: TextStyle(color: d.text, fontSize: 17, fontWeight: FontWeight.w800)),
+                  subtitle: Text(
+                    isPublic
+                        ? 'Стол виден всем во вкладке «Комнаты» — зайти может любой.'
+                        : 'Частный стол: зайти можно только по коду или приглашению.',
+                    style: TextStyle(color: d.textMuted, fontSize: 13),
+                  ),
+                  onChanged: (bool v) {
+                    setState(() {
+                      isPublic = v;
+                    });
+                  },
+                ),
+              ),
+              const SizedBox(height: 24),
               AccentButton(
                 label: 'Открыть стол',
                 icon: Icons.play_arrow_rounded,

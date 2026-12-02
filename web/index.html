@@ -58,7 +58,7 @@
     })();
     // Фото из галереи для аватарки: выбор файла, обрезка в квадрат и уменьшение до size×size.
     // Возвращает data:image/jpeg;base64,... или null, если ничего не выбрали.
-    window.pokerPickImage = function (size) {
+    window.pokerPickImage = function (size, format) {
       return new Promise(function (resolve) {
         var input = document.createElement('input');
         input.type = 'file';
@@ -84,7 +84,8 @@
             ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(img, (w - s) / 2, (h - s) / 2, s, s, 0, 0, size, size);
             URL.revokeObjectURL(url);
-            finish(canvas.toDataURL('image/jpeg', 0.86));
+            // PNG - для рамок с прозрачной серединой, иначе JPEG.
+            finish(format === 'png' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.86));
           };
           img.onerror = function () { URL.revokeObjectURL(url); finish('error'); };
           img.src = url;

@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'platform/bridge.dart';
 import 'storage.dart';
 import 'ui/design.dart';
-import 'ui/home_screen.dart';
+import 'ui/shell.dart';
 
 // Навигатор нужен кнопке «Назад» в шапке Telegram.
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -47,7 +47,7 @@ class PokerApp extends StatelessWidget {
           theme: buildTheme(design),
           navigatorKey: navigatorKey,
           navigatorObservers: [BackButtonObserver()],
-          home: const HomeScreen(),
+          home: const MainShell(),
         );
       },
     );

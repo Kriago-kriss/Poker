@@ -5,9 +5,9 @@
 // - таймеры (время на ход, пауза перед раздачей) хранятся в самом столе как время срабатывания,
 //   их выполняет любая копия, у которой есть игроки этого стола.
 import { randomBytes, randomInt } from 'node:crypto';
-import { Accounts, AVATAR_COUNT, frameOf, levelInfo, publicAccount, tableAvatar, titleText } from './accounts.js';
+import { Accounts, AVATAR_COUNT, deckOf, frameOf, levelInfo, publicAccount, tableAvatar, titleOf } from './accounts.js';
 import { BOT_NAMES, botAct, botThinkMs, newBotStyle, playOutWithBots } from './bots.js';
-import { PokerTable } from './engine.js';
+import { MAX_SEATS, PokerTable } from './engine.js';
 import { callTelegram, checkInitData, fieldsWithoutCheck, userFromFields } from './telegram.js';
 
 // Символы кода стола: без похожих друг на друга (нет O/0, I/1).
@@ -28,6 +28,7 @@ const EMOTE_MIN_GAP_MS = 1200; // не чаще одного смайлика з
 const EMOTE_SHOW_MS = 4000;
 
 const KICK_BLOCK_MS = 10 * 60 * 1000; // убранный игрок не может вернуться 10 минут
+export const MAX_WATCHERS = 3; // зрителей у стола
 const HEARTBEAT_MS = 10 * 1000; // как часто отмечаемся в базе
 const STALE_MS = 35 * 1000; // игрок без отметок столько времени - не в сети
 const PING_MS = 15 * 1000; // проверка, что телефон на связи
@@ -37,12 +38,18 @@ const PING_MS = 15 * 1000; // проверка, что телефон на св�
 export function parseRoom(text) {
   const doc = JSON.parse(text);
   doc.table = PokerTable.fromJSON(doc.table);
+  doc.watchers = doc.watchers || {}; // зрители: id -> { name, conn, at }
+  doc.pending = doc.pending || []; // заменили бота посреди раздачи - сядут со следующей
   return doc;
 }
 
 // Время на ход и паузы. Записываем в стол время, когда что-то должно произойти.
 export function scheduleTimers(doc, now, pauses) {
   const t = doc.table;
+  // Ждущие места садятся, как только раздачи нет (и следующая сама не начнётся).
+  if (doc.pending.length > 0 && (t.stage === 'waiting' || (t.stage === 'handover' && !readyForNextHand(t)))) {
+    seatPending(doc);
+  }
   if (t.isBetting() && !t.runout && t.turnSeat >= 0) {
     const p = t.playerAtSeat(t.turnSeat);
     let seconds = t.turnSeconds;
@@ -142,6 +149,7 @@ export function applyDue(doc, now) {
   }
   if (doc.nextHandAt && now >= doc.nextHandAt) {
     doc.nextHandAt = 0;
+    seatPending(doc); // заменившие ботов садятся перед новой раздачей
     // Проигравшийся бот докупает фишки.
     for (const p of t.players) {
       if (p.bot && p.stack === 0 && !p.leaving) {
@@ -158,15 +166,106 @@ export function applyDue(doc, now) {
   return false;
 }
 
-// Аватарка, рамка, звание и приписка игрока - из его аккаунта.
-function dressConnection(c, acc) {
+// Аватарка, рамка, звание, приписка и колода игрока - из его аккаунта.
+function dressConnection(c, acc, cat) {
   if (!acc) {
     return;
   }
-  c.avatar = tableAvatar(acc);
-  c.frame = frameOf(acc);
+  c.avatar = tableAvatar(acc, cat);
+  c.frame = frameOf(acc, cat);
   c.level = levelInfo(acc.xp).level;
-  c.title = titleText(acc);
+  const title = titleOf(acc, cat);
+  c.title = title.text;
+  c.titleColor = title.color;
+  c.skin = deckOf(acc);
+}
+
+function lookOf(c) {
+  return { avatar: c.avatar, frame: c.frame, level: c.level, title: c.title || '', titleColor: c.titleColor || '', skin: c.skin || 'classic' };
+}
+
+// Заменившие ботов садятся за освободившиеся места (только между раздачами).
+export function seatPending(doc) {
+  const t = doc.table;
+  if (doc.pending.length === 0 || t.handInProgress()) {
+    return false;
+  }
+  t.players = t.players.filter((p) => !p.leaving);
+  let changed = false;
+  for (const item of doc.pending.slice()) {
+    const p = t.addPlayer(item.id, item.name, item.stack);
+    if (p === null) {
+      break;
+    }
+    Object.assign(p, item.look);
+    const w = doc.watchers[item.id];
+    if (w) {
+      doc.live[item.id] = w.conn;
+      delete doc.watchers[item.id];
+      p.connected = true;
+    } else {
+      p.connected = false;
+    }
+    doc.pending = doc.pending.filter((x) => x.id !== item.id);
+    t.addLog(`${item.name} садится за стол`);
+    changed = true;
+  }
+  return changed;
+}
+
+function watcherCount(doc, exceptId = '') {
+  return Object.keys(doc.watchers).filter((id) => id !== exceptId).length;
+}
+
+// Публичные комнаты для вкладки «Комнаты». Полная комната (8 человек и 3 зрителя) не видна.
+export async function listPublicRooms(store) {
+  const keys = await store.keys('poker:room:');
+  const out = [];
+  for (const key of keys) {
+    const code = key.substring('poker:room:'.length);
+    const cur = await store.getRoom(code);
+    if (!cur || !cur.text) {
+      continue;
+    }
+    let doc;
+    try {
+      doc = JSON.parse(cur.text);
+    } catch (e) {
+      continue;
+    }
+    if (!doc.public) {
+      continue;
+    }
+    const players = (doc.table.players || []).filter((p) => !p.leaving);
+    const humans = players.filter((p) => !p.bot);
+    const pending = (doc.pending || []).length;
+    if (humans.length + pending === 0) {
+      continue; // остались одни боты
+    }
+    const watchers = Object.keys(doc.watchers || {}).length;
+    const people = humans.length + pending;
+    if (people >= MAX_SEATS && watchers >= MAX_WATCHERS) {
+      continue;
+    }
+    const host = players.find((p) => p.id === doc.hostId);
+    out.push({
+      code,
+      name: doc.tableName,
+      host: host ? host.name : '',
+      smallBlind: doc.table.smallBlind,
+      bigBlind: doc.table.bigBlind,
+      startStack: doc.table.startStack,
+      turnSeconds: doc.table.turnSeconds,
+      humans: people,
+      bots: players.length - humans.length,
+      seats: MAX_SEATS,
+      watchers,
+      maxWatchers: MAX_WATCHERS,
+      started: doc.table.gameStarted === true,
+    });
+  }
+  out.sort((a, b) => b.humans - a.humans || a.name.localeCompare(b.name));
+  return out;
 }
 
 // Хозяин стола сажает бота на свободное место.
@@ -424,7 +523,8 @@ export class GameHub {
       if (c.code !== code) {
         await this.leaveRoom(c, false);
       }
-      await this.joinRoom(c, code);
+      const mode = ['auto', 'watch', 'replace', 'seat'].includes(msg.mode) ? msg.mode : 'auto';
+      await this.joinRoom(c, code, mode);
       return;
     }
     if (c.code !== '' && (c.joined || c.retired)) {
@@ -442,7 +542,8 @@ export class GameHub {
     c.userId = auth.userId;
     c.name = auth.name;
     const acc = await loadAccount(this.store, this.accounts, auth);
-    dressConnection(c, acc);
+    const cat = await this.accounts.catalog();
+    dressConnection(c, acc, cat);
     // Фишки со столов, которые закрылись без нас, возвращаем на счёт (не задерживая вход).
     this.accounts.returnFromClosedTables(c.userId, roomHasPlayerFn(this.store, c.userId)).catch((e) => {
       console.log(`Возврат фишек: ${e.message}`);
@@ -452,7 +553,7 @@ export class GameHub {
       userId: c.userId,
       name: c.name,
       botUsername: await this.getBotUsername(),
-      account: publicAccount(acc),
+      account: publicAccount(acc, cat),
     });
   }
 
@@ -567,6 +668,23 @@ export class GameHub {
       if (!c.joined || c.leaving) {
         continue;
       }
+      if (c.watching) {
+        if (doc.live[c.userId] === c.id) {
+          c.watching = false; // зрителя посадили за стол
+        } else {
+          const w = doc.watchers[c.userId];
+          if (!w) {
+            this.dropConnection(c, 'Вы больше не смотрите этот стол');
+            continue;
+          }
+          if (w.conn !== c.id) {
+            this.retireConnection(c);
+            continue;
+          }
+          this.sendState(room, c, msLeft);
+          continue;
+        }
+      }
       const live = doc.live[c.userId];
       const player = doc.table.playerById(c.userId);
       if (live !== c.id) {
@@ -600,6 +718,14 @@ export class GameHub {
     state.emotes = (doc.emotes || [])
       .filter((x) => now - x.at < EMOTE_SHOW_MS)
       .map((x) => ({ n: x.n, id: x.id, e: x.e }));
+    const t = doc.table;
+    state.public = doc.public === true;
+    state.watching = c.watching === true;
+    state.pending = doc.pending.some((x) => x.id === c.userId);
+    state.watchers = Object.values(doc.watchers).map((w) => w.name);
+    state.maxWatchers = MAX_WATCHERS;
+    state.seatsFree = Math.max(0, MAX_SEATS - t.players.length - doc.pending.length);
+    state.botsCount = t.players.filter((p) => p.bot && !p.leaving).length;
     this.send(c, state);
   }
 
@@ -699,9 +825,16 @@ export class GameHub {
   // если кто-то ушёл из-за стола - его фишки возвращаются на счёт.
   // Это делает только та копия сервера, которая записала изменение, поэтому ровно один раз.
   afterCommit(code, beforeText, after) {
-    const before = parseRoom(beforeText).table;
+    const beforeDoc = parseRoom(beforeText);
+    const before = beforeDoc.table;
     const t = after.table;
     const jobs = [];
+    // Ждал места, но ушёл - фишки обратно на счёт.
+    for (const item of beforeDoc.pending) {
+      if (!after.pending.some((x) => x.id === item.id) && !t.playerById(item.id)) {
+        jobs.push(() => this.accounts.cashOut(item.id, code, item.stack));
+      }
+    }
     if (t.stage === 'handover' && (before.stage !== 'handover' || before.handNumber !== t.handNumber)) {
       const withBots = t.players.some((p) => p.bot && p.inHand);
       for (const p of t.players) {
@@ -770,7 +903,11 @@ export class GameHub {
   async heartbeat(room) {
     const ids = [];
     for (const c of room.conns) {
-      if (c.joined && room.doc && room.doc.live[c.userId] === c.id) {
+      if (!c.joined || !room.doc) {
+        continue;
+      }
+      const w = room.doc.watchers[c.userId];
+      if (room.doc.live[c.userId] === c.id || (w && w.conn === c.id)) {
         ids.push(c.userId);
       }
     }
@@ -789,6 +926,25 @@ export class GameHub {
         await this.markDisconnected(room.code, userId, connId);
       }
     }
+    for (const [userId, w] of Object.entries(room.doc.watchers)) {
+      const seenAt = Math.max(result.seen[userId] || 0, w.at || 0);
+      if (now - seenAt > this.staleMs) {
+        await this.removeWatcher(room.code, userId, w.conn);
+      }
+    }
+  }
+
+  // Зритель ушёл (или пропала связь): убираем его, и место в очереди тоже.
+  async removeWatcher(code, userId, connId) {
+    await this.mutate(code, (doc) => {
+      const w = doc.watchers[userId];
+      if (!w || (connId && w.conn !== connId)) {
+        return { noWrite: true };
+      }
+      delete doc.watchers[userId];
+      doc.pending = doc.pending.filter((x) => x.id !== userId);
+      return {};
+    }).catch((e) => console.log(`Зритель: ${e.message}`));
   }
 
   async markDisconnected(code, userId, connId) {
@@ -845,7 +1001,7 @@ export class GameHub {
       const table = new PokerTable({ smallBlind, bigBlind, startStack, turnSeconds });
       // У игроков постоянные id, поэтому места по имени не занимаем.
       table.nameTakeover = false;
-      dressConnection(c, buy.account);
+      dressConnection(c, buy.account, await this.accounts.catalog());
       const p = table.addPlayer(c.userId, c.name, buy.amount);
       this.dressPlayer(p, c);
       const now = Date.now();
@@ -856,6 +1012,9 @@ export class GameHub {
         table,
         live: { [c.userId]: c.id },
         kicked: {},
+        public: msg.public === true, // публичная комната видна во вкладке «Комнаты»
+        watchers: {},
+        pending: [],
         turnKey: '',
         turnDeadline: 0,
         runoutAt: 0,
@@ -884,7 +1043,9 @@ export class GameHub {
     this.fatal(c, 'Не удалось создать стол, попробуйте ещё раз');
   }
 
-  async joinRoom(c, code) {
+  // Войти за стол. mode: auto - сесть, если есть место (иначе спросить, что делать);
+  // watch - смотреть (до 3 зрителей); replace - заменить бота; seat - сесть на свободное место.
+  async joinRoom(c, code, mode = 'auto') {
     if (code === '' || !/^[A-Z0-9]+$/.test(code)) {
       this.fatal(c, 'Неверный код стола');
       return;
@@ -892,6 +1053,7 @@ export class GameHub {
     const room = await this.openRoom(code);
     c.code = code;
     c.joined = false;
+    c.watching = false;
     room.conns.add(c);
     await this.store.touchSeen(code, c.userId, Date.now());
     // Новый игрок покупает фишки со своего счёта; вернувшийся садится со своими фишками.
@@ -905,17 +1067,66 @@ export class GameHub {
         }
         const t = doc.table;
         const existing = t.playerById(c.userId);
-        if (!existing && bought === 0) {
+        if (existing) {
+          // Вернулся за свой стол (или открыл его заново).
+          const p = t.addPlayer(c.userId, c.name, existing.stack);
+          this.dressPlayer(p, c);
+          doc.live[c.userId] = c.id;
+          delete doc.watchers[c.userId];
+          return {};
+        }
+        // Уже ждёт места после замены бота - снова смотрит, пока не посадят.
+        if (doc.pending.some((x) => x.id === c.userId)) {
+          doc.watchers[c.userId] = { name: c.name, conn: c.id, at: now };
+          return { watching: true };
+        }
+        const watch = () => {
+          if (!doc.watchers[c.userId] && watcherCount(doc) >= MAX_WATCHERS) {
+            return { noWrite: true, fatal: `У стола уже ${MAX_WATCHERS} зрителя` };
+          }
+          doc.watchers[c.userId] = { name: c.name, conn: c.id, at: now };
+          return { watching: true };
+        };
+        if (mode === 'watch') {
+          return watch();
+        }
+        const seatTaken = t.players.length + doc.pending.length;
+        const bots = t.players.filter((p) => p.bot && !p.leaving);
+        if (seatTaken >= MAX_SEATS) {
+          if (mode !== 'replace' || bots.length === 0) {
+            return {
+              noWrite: true,
+              full: { bots: bots.length, watchers: watcherCount(doc, c.userId), maxWatchers: MAX_WATCHERS },
+            };
+          }
+          if (bought === 0) {
+            return { noWrite: true, needBuyIn: { startStack: t.startStack, bigBlind: t.bigBlind } };
+          }
+          // Заменяем бота: между раздачами - сразу, иначе бот доигрывает и уходит,
+          // а игрок смотрит и садится со следующей раздачи.
+          const bot = bots[randomInt(bots.length)];
+          t.removePlayer(bot.id);
+          t.addLog(`${c.name} заменяет бота ${bot.name}`);
+          delete doc.kicked[c.userId];
+          if (t.handInProgress()) {
+            doc.pending.push({ id: c.userId, name: c.name, stack: bought, look: lookOf(c) });
+            doc.watchers[c.userId] = { name: c.name, conn: c.id, at: now };
+            return { usedBuyIn: true, watching: true };
+          }
+          t.players = t.players.filter((p) => !p.leaving);
+        }
+        if (bought === 0) {
           return { noWrite: true, needBuyIn: { startStack: t.startStack, bigBlind: t.bigBlind } };
         }
         delete doc.kicked[c.userId];
-        const p = t.addPlayer(c.userId, c.name, bought || t.startStack);
+        const p = t.addPlayer(c.userId, c.name, bought);
         if (p === null) {
           return { noWrite: true, fatal: 'За столом нет свободных мест' };
         }
         this.dressPlayer(p, c);
         doc.live[c.userId] = c.id;
-        return { usedBuyIn: !existing };
+        delete doc.watchers[c.userId];
+        return { usedBuyIn: true };
       });
       if (result.needBuyIn) {
         const buy = await this.accounts.buyIn(c.userId, code, result.needBuyIn.startStack, result.needBuyIn.bigBlind * 2);
@@ -924,7 +1135,7 @@ export class GameHub {
           break;
         }
         bought = buy.amount;
-        dressConnection(c, buy.account);
+        dressConnection(c, buy.account, await this.accounts.catalog());
         continue;
       }
       break;
@@ -932,6 +1143,14 @@ export class GameHub {
     if (bought > 0 && !result.usedBuyIn) {
       // Сесть не получилось (или игрок уже был за столом) - фишки обратно на счёт.
       await this.accounts.refundBuyIn(c.userId, code, bought);
+    }
+    if (result.full) {
+      // Мест нет: приложение спросит, заменить бота или смотреть.
+      room.conns.delete(c);
+      c.code = '';
+      this.send(c, { type: 'full', code, ...result.full });
+      await this.closeRoomIfEmpty(code);
+      return;
     }
     if (result.missing || result.fatal || result.needBuyIn) {
       room.conns.delete(c);
@@ -945,9 +1164,11 @@ export class GameHub {
       return;
     }
     c.joined = true;
+    c.watching = result.watching === true;
     // Отправляем состояние сразу: рассылка прошла, пока окно ещё входило.
-    if (room.doc && room.doc.live[c.userId] === c.id) {
-      const msLeft = room.doc.turnDeadline ? Math.max(0, room.doc.turnDeadline - Date.now()) : 0;
+    const doc = room.doc;
+    if (doc && (doc.live[c.userId] === c.id || (doc.watchers[c.userId] && doc.watchers[c.userId].conn === c.id))) {
+      const msLeft = doc.turnDeadline ? Math.max(0, doc.turnDeadline - Date.now()) : 0;
       this.sendState(room, c, msLeft);
     }
   }
@@ -961,7 +1182,10 @@ export class GameHub {
     const room = this.rooms.get(code);
     const wasJoined = c.joined;
     c.joined = false;
-    if (wasJoined && !explicit) {
+    if (wasJoined && c.watching) {
+      c.watching = false;
+      await this.removeWatcher(code, c.userId, c.id);
+    } else if (wasJoined && !explicit) {
       await this.mutate(code, (doc) => {
         if (doc.live[c.userId] !== c.id) {
           return { noWrite: true };
@@ -986,10 +1210,7 @@ export class GameHub {
 
   // Аватарка, рамка и звание игрока за столом.
   dressPlayer(p, c) {
-    p.avatar = c.avatar;
-    p.frame = c.frame;
-    p.level = c.level;
-    p.title = c.title || '';
+    Object.assign(p, lookOf(c));
   }
 
   // Докупить фишки: снимаем со счёта, если не вышло сесть с ними - возвращаем.
@@ -1034,6 +1255,12 @@ export class GameHub {
     const result = await this.mutate(code, (doc, now) => {
       // Ходить можно с любого подключения этого игрока (см. retireConnection).
       if (!doc.table.playerById(c.userId)) {
+        // Зритель (или ждущий места) уходит.
+        if (type === 'leave' && (doc.watchers[c.userId] || doc.pending.some((x) => x.id === c.userId))) {
+          delete doc.watchers[c.userId];
+          doc.pending = doc.pending.filter((x) => x.id !== c.userId);
+          return { left: true };
+        }
         return { noWrite: true };
       }
       const t = doc.table;
@@ -1115,6 +1342,7 @@ export class GameHub {
     }
     if (type === 'leave') {
       c.leaving = false;
+      c.watching = false;
       if (result.left) {
         const room = this.rooms.get(code);
         if (room) {

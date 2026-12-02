@@ -1,7 +1,7 @@
 name: poker_friends
 description: "Покер с друзьями — Telegram Mini App (техасский холдем)"
 publish_to: 'none'
-version: 2.0.0+1
+version: 1.0.0+3
 
 environment:
   sdk: ^3.5.0
@@ -18,6 +18,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # Колода «Лисья луна»: 52 карты и рубашка.
+  assets:
+    - assets/decks/foxmoon/
   # Свои шрифты, чтобы игра не скачивала их из интернета.
   fonts:
     - family: Roboto
