@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import 'perf_flags.dart';
+
 // Плавность: появление элементов, анимированные числа, переходы между экранами.
 
 // Элемент плавно появляется: выезжает, увеличивается и проявляется.
@@ -195,7 +197,7 @@ class Heartbeat {
 
   static void add(VoidCallback listener) {
     _listeners.add(listener);
-    _timer ??= Timer.periodic(const Duration(milliseconds: 33), (t) {
+    _timer ??= Timer.periodic(Duration(milliseconds: int.tryParse(perfFlag('hb', '33')) ?? 33), (t) {
       for (VoidCallback l in List<VoidCallback>.of(_listeners)) {
         l();
       }

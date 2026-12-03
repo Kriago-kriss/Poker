@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:poker_engine/cards.dart';
 import 'design.dart';
+import 'perf_flags.dart';
 
 // Открытая карта, нарисованная без картинок: ранг и масть.
 // Цвета и шрифт берутся из выбранного дизайна.
@@ -53,6 +54,19 @@ const Map<String, Color> imageDeckFills = {
   'foxmoon': Color(0xFF0F3B2A),
   'stairs': Color(0xFF3A1A0C),
 };
+
+// Тени карт. Замер: perf=shadow:blur|flat|none.
+final String _shadowMode = perfFlag('shadow', 'blur');
+final List<BoxShadow> cardShadow = _shadowMode == 'none'
+    ? const []
+    : (_shadowMode == 'flat'
+        ? const [BoxShadow(color: Color(0x66000000), offset: Offset(1, 2.5))]
+        : const [BoxShadow(color: Color(0x77000000), blurRadius: 4, offset: Offset(1, 3))]);
+final List<BoxShadow> backShadow = _shadowMode == 'none'
+    ? const []
+    : (_shadowMode == 'flat'
+        ? const [BoxShadow(color: Color(0x55000000), offset: Offset(1, 2))]
+        : const [BoxShadow(color: Color(0x66000000), blurRadius: 3, offset: Offset(1, 2))]);
 
 // Неоновые масти: пики фиолетовые, червы розовые, бубны голубые, трефы салатовые.
 const List<Color> neonSuitColors = [Color(0xFFB388FF), Color(0xFFFF4DA6), Color(0xFF4DE8FF), Color(0xFFB6FF4D)];
@@ -174,7 +188,7 @@ class CardFace extends StatelessWidget {
             width: glow == null ? 0.8 : max(2.0, width * 0.07),
           ),
           boxShadow: [
-            const BoxShadow(color: Color(0x77000000), blurRadius: 4, offset: Offset(1, 3)),
+            ...cardShadow,
             if (glow != null) BoxShadow(color: glow.withAlpha(170), blurRadius: width * 0.3, spreadRadius: width * 0.03),
           ],
         ),
@@ -198,7 +212,7 @@ class CardFace extends StatelessWidget {
           borderRadius: BorderRadius.circular(radius),
           border: Border.all(color: glow ?? edge.withAlpha(200), width: glow == null ? max(0.8, width * 0.015) : max(2.0, width * 0.07)),
           boxShadow: [
-            const BoxShadow(color: Color(0x77000000), blurRadius: 4, offset: Offset(1, 3)),
+            ...cardShadow,
             if (glow != null) BoxShadow(color: glow.withAlpha(170), blurRadius: width * 0.3, spreadRadius: width * 0.03),
           ],
         ),
@@ -583,7 +597,7 @@ class CardBack extends StatelessWidget {
             color: deck == 'neon' ? const Color(0xFFFF4DA6) : (imageDeckFrames[deck] ?? const Color(0xFFD8B25A)),
             width: max(0.8, width * 0.02),
           ),
-          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 3, offset: Offset(1, 2))],
+          boxShadow: backShadow,
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(width * 0.1),
@@ -604,9 +618,7 @@ class CardBack extends StatelessWidget {
         color: d.cardBack,
         borderRadius: BorderRadius.circular(width * 0.12),
         border: Border.all(color: d.goldFrame ? d.cardFace : d.cardBackLine, width: 1.2),
-        boxShadow: const [
-          BoxShadow(color: Color(0x66000000), blurRadius: 3, offset: Offset(1, 2)),
-        ],
+        boxShadow: backShadow,
       ),
       child: CustomPaint(
         painter: _BackPatternPainter(d.cardBackLine, d.goldFrame),

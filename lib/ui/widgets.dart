@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import 'perf_flags.dart';
 import 'design.dart';
 import 'festive.dart';
 
@@ -57,6 +58,7 @@ class ScreenBackground extends StatelessWidget {
         child: Stack(
           children: [
             // Фактура - готовая плитка-картинка: один рисунок вместо тысяч точек на каждом кадре.
+            if (perfFlag('felt', 'tile') == 'tile')
             const Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(

@@ -16,6 +16,7 @@ import 'decks_screen.dart' show CardViewer;
 import 'design.dart';
 import 'festive.dart';
 import 'motion.dart';
+import 'perf_flags.dart';
 import 'profile_art.dart';
 import 'settings_screen.dart';
 import 'widgets.dart';
@@ -1828,12 +1829,23 @@ class _TableScreenState extends State<TableScreen> {
     if (!isTurn) {
       return avatar;
     }
+    bool staticGlow = perfFlag('pulse', 'anim') == 'static';
     return SizedBox(
       width: size,
       height: size,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
+          if (staticGlow)
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: [BoxShadow(color: myGlow(d).withAlpha(150), blurRadius: 13, spreadRadius: 2)],
+                ),
+              ),
+            )
+          else
           Positioned.fill(
             child: Pulse(
               periodMs: 1400,

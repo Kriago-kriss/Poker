@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'net/account.dart';
 import 'platform/bridge.dart';
 import 'storage.dart';
+import 'ui/bench.dart';
 import 'ui/design.dart';
 import 'ui/shell.dart';
 
@@ -59,7 +60,7 @@ class PokerApp extends StatelessWidget {
           theme: buildTheme(design),
           navigatorKey: navigatorKey,
           navigatorObservers: [BackButtonObserver()],
-          home: const MainShell(),
+          home: benchMode ? const BenchApp() : const MainShell(),
         );
       },
     );
