@@ -110,6 +110,12 @@ PokerTable tableWith(int n) {
   return t;
 }
 
+// Телефон в Telegram: сверху шапка Telegram, поэтому столу достаётся меньше высоты.
+Future<void> setTelegram(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1179, 2058);
+  tester.view.devicePixelRatio = 3;
+}
+
 Future<void> setLandscape(WidgetTester tester) async {
   tester.view.physicalSize = const Size(2340, 1080);
   tester.view.devicePixelRatio = 2.75;
@@ -400,9 +406,15 @@ void main() {
 
     testWidgets('$id table sizes', skip: skipScreens, (WidgetTester tester) async {
       // Вдвоём - карты стола крупные; боком - места сверху и по бокам.
-      for ((String, int, bool) v in [('25_headsup', 2, false), ('29_portrait8', 8, false), ('30_portrait5', 5, false), ('26_landscape', 4, true), ('27_landscape_hu', 2, true), ('28_landscape8', 8, true)]) {
-        if (v.$3) {
+      for ((String, int, String) v in [
+        ('25_headsup', 2, 'phone'), ('29_portrait8', 8, 'phone'), ('30_portrait5', 5, 'phone'),
+        ('26_landscape', 4, 'side'), ('27_landscape_hu', 2, 'side'), ('28_landscape8', 8, 'side'),
+        ('34_tg_hu', 2, 'tg'), ('35_tg4', 4, 'tg'), ('36_tg6', 6, 'tg'), ('37_tg8', 8, 'tg'),
+      ]) {
+        if (v.$3 == 'side') {
           await setLandscape(tester);
+        } else if (v.$3 == 'tg') {
+          await setTelegram(tester);
         } else {
           await setPhone(tester);
         }
