@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { Accounts, BONUS_INTERVAL_MS, DAILY_REWARDS, levelInfo, levelThreshold, MAX_LEVEL, moscowDay, publicAccount } from '../accounts.js';
+import { Accounts, BONUS_INTERVAL_MS, DAILY_REWARDS, HOUR_MS, levelInfo, levelThreshold, MAX_LEVEL, moscowDay, publicAccount, SAVINGS_HOURLY_RATE } from '../accounts.js';
 import { adminAction } from '../admin.js';
 import { CARD_CODES } from '../decks.js';
 import { News } from '../news.js';
@@ -99,20 +99,48 @@ test('банк: обмен фишек и долларов, накопления 
   r = await accounts.bank('tg1', 'sell', 123); // $1.23 -> 1230 фишек
   assert.equal(r.account.usd, 377);
   assert.equal(r.account.balance, 6230);
-  // Накопления: $1000 -> $1 в день.
+  // Накопления: каждый час 0.000042 $ с каждого доллара.
   await accounts.mutate('tg1', (acc) => {
     acc.usd = 100000;
   });
   r = await accounts.bank('tg1', 'deposit', 100000);
   assert.equal(r.account.savings, 100000);
-  await accounts.mutate('tg1', (acc) => {
-    acc.savingsAt -= 24 * 3600 * 1000; // прошли сутки, игрока не было
+  const hourPassed = (hours = 1) => accounts.mutate('tg1', (acc) => {
+    acc.savingsAt -= hours * HOUR_MS;
   });
-  const pub = publicAccount(await accounts.get('tg1'), cat);
-  assert.equal(pub.savings, 100100);
-  r = await accounts.bank('tg1', 'withdraw', 100100);
+  // Положили посреди часа - в ближайшее начисление этих денег ещё нет.
+  let pub = publicAccount(await accounts.get('tg1'), cat);
+  assert.equal(pub.savingsNextGain, 0);
+  assert.equal(pub.savingsRate, 0.000042);
+  assert.ok(pub.savingsNextAt > Date.now() && pub.savingsNextAt <= Date.now() + HOUR_MS);
+  await hourPassed();
+  pub = publicAccount(await accounts.get('tg1'), cat);
+  assert.equal(pub.savings, 100000);
+  assert.ok(Math.abs(pub.savingsNextGain - 4.2) < 1e-9); // $1000 -> 0.042 $ в час
+  // Пролежали весь час: +0.042 $ (4 цента и 0.2 цента в долях).
+  await hourPassed();
+  pub = publicAccount(await accounts.get('tg1'), cat);
+  assert.equal(pub.savings, 100004);
+  assert.ok(Math.abs(pub.savingsFrac - 0.2) < 1e-6);
+  // Игрока не было сутки: 24 начисления, доход тоже приносит доход.
+  await hourPassed(24);
+  pub = publicAccount(await accounts.get('tg1'), cat);
+  const r1 = 1 + SAVINGS_HOURLY_RATE;
+  assert.equal(pub.savings, Math.floor((100004.2 + 100004 * SAVINGS_HOURLY_RATE) * r1 ** 23));
+  assert.equal(pub.savings, 100105);
+  // Сняли часть - в ближайший час доход только с остатка.
+  r = await accounts.bank('tg1', 'withdraw', 5);
+  pub = publicAccount(r.account, cat);
+  assert.ok(Math.abs(pub.savingsNextGain - pub.savings * SAVINGS_HOURLY_RATE) < 1e-9);
+  // Доложили - новые деньги начнут приносить доход со следующего полного часа.
+  await accounts.mutate('tg1', (acc) => {
+    acc.usd += 100000;
+  });
+  r = await accounts.bank('tg1', 'deposit', 100000);
+  pub = publicAccount(r.account, cat);
+  assert.ok(Math.abs(pub.savingsNextGain - (pub.savings - 100000) * SAVINGS_HOURLY_RATE) < 1e-9);
+  r = await accounts.bank('tg1', 'withdraw', r.account.savings);
   assert.equal(r.account.savings, 0);
-  assert.equal(r.account.usd, 100100);
 });
 
 test('награда за вход: 7 дней подряд, пропуск сбрасывает серию', async () => {

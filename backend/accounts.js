@@ -62,8 +62,10 @@ export function levelInfo(xp) {
 // ------------------------------------------------------------ деньги
 
 export const CHIPS_PER_CENT = 10; // 1 доллар = 1000 фишек, 1 цент = 10 фишек
-export const SAVINGS_DAILY_RATE = 0.001; // с каждой 1000 $ на накоплениях - 1 $ в день
-const DAY_MS = 24 * 3600 * 1000;
+// Накопления: каждый час (ровно в начале часа) с каждого доллара капает 0.000042 $.
+// Доход идёт на сами накопления, так что в следующий час считается уже с ним.
+export const SAVINGS_HOURLY_RATE = 0.000042;
+export const HOUR_MS = 3600 * 1000;
 
 // Ежедневная награда за вход: 7 дней подряд, потом заново.
 export const DAILY_REWARDS = [1000, 2000, 1000, 1500, 5000, 1000, 7000];
@@ -79,15 +81,28 @@ function prevDay(day) {
   return d.toISOString().slice(0, 10);
 }
 
-// Проценты на накоплениях капают по времени - и когда игрок не в игре.
-function accrueSavings(acc, now) {
-  if (acc.savings > 0 && now > acc.savingsAt) {
-    const gain = (acc.savings * SAVINGS_DAILY_RATE * (now - acc.savingsAt)) / DAY_MS + acc.savingsFrac;
-    const whole = Math.floor(gain);
-    acc.savings += whole;
-    acc.savingsFrac = gain - whole;
+// Начисления на накопления - в начале каждого часа, и когда игрок не в игре.
+// В первый час считаются только деньги, пролежавшие весь час (savingsBase): положил за минуту
+// до начисления - доход с них будет только через час. Если игрока не было несколько часов,
+// за остальные часы доход считается со всей суммы вместе с уже начисленным.
+export function accrueSavings(acc, now) {
+  const hours = Math.floor(now / HOUR_MS) - Math.floor(acc.savingsAt / HOUR_MS);
+  if (hours > 0) {
+    const base = Math.max(0, Math.min(acc.savingsBase, acc.savings));
+    let total = acc.savings + acc.savingsFrac + base * SAVINGS_HOURLY_RATE;
+    if (hours > 1) {
+      total *= Math.pow(1 + SAVINGS_HOURLY_RATE, hours - 1);
+    }
+    acc.savings = Math.floor(total);
+    acc.savingsFrac = total - acc.savings;
+    acc.savingsBase = acc.savings;
   }
-  acc.savingsAt = now;
+  acc.savingsAt = Math.max(acc.savingsAt, now);
+}
+
+// Сколько центов (с долями) придёт в следующем начислении.
+export function nextSavingsGain(acc) {
+  return Math.max(0, Math.min(acc.savingsBase, acc.savings)) * SAVINGS_HOURLY_RATE;
 }
 
 export function formatUsd(cents) {
@@ -296,6 +311,9 @@ function upgrade(acc) {
   acc.savings = acc.savings || 0; // накопления в центах
   acc.savingsAt = acc.savingsAt || Date.now();
   acc.savingsFrac = acc.savingsFrac || 0; // доли цента
+  if (typeof acc.savingsBase !== 'number') {
+    acc.savingsBase = acc.savings; // сумма, пролежавшая весь текущий час
+  }
   acc.daily = acc.daily || { day: -1, last: '' };
   acc.avatars = acc.avatars || []; // аватарки из каталога, которые выданы
   acc.cards = acc.cards || {}; // колода -> строка из 52 «0»/«1»
@@ -327,8 +345,8 @@ export function publicAccount(acc, cat, now = Date.now()) {
   for (const entry of Object.values(acc.tables || {})) {
     atTables += entry.stack;
   }
-  // Накопления показываем с процентами на эту секунду.
-  const projected = { savings: acc.savings, savingsAt: acc.savingsAt, savingsFrac: acc.savingsFrac };
+  // Накопления показываем со всеми начислениями до этого часа.
+  const projected = { savings: acc.savings, savingsAt: acc.savingsAt, savingsFrac: acc.savingsFrac, savingsBase: acc.savingsBase };
   accrueSavings(projected, now);
   const nextBonusAt = acc.bonusAt + BONUS_INTERVAL_MS;
   const title = titleOf(acc, cat);
@@ -343,7 +361,11 @@ export function publicAccount(acc, cat, now = Date.now()) {
     usd: acc.usd,
     savings: projected.savings,
     savingsFrac: projected.savingsFrac,
-    savingsPerDay: projected.savings * SAVINGS_DAILY_RATE, // центов в день
+    savingsRate: SAVINGS_HOURLY_RATE, // долларов с доллара в час
+    savingsNextGain: nextSavingsGain(projected), // центов (с долями) в ближайшее начисление
+    savingsNextAt: (Math.floor(now / HOUR_MS) + 1) * HOUR_MS,
+    // Для старых версий приложения: примерно за сутки.
+    savingsPerDay: projected.savings * (Math.pow(1 + SAVINGS_HOURLY_RATE, 24) - 1),
     serverTime: now,
     bonusAmount: BONUS_AMOUNT,
     bonusReady: now >= nextBonusAt,
@@ -631,6 +653,7 @@ export class Accounts {
           return { noWrite: true, error: 'На накоплениях меньше' };
         }
         acc.savings -= n;
+        acc.savingsBase = Math.min(acc.savingsBase, acc.savings);
         acc.usd += n;
       } else {
         return { noWrite: true, error: 'Неизвестная операция' };

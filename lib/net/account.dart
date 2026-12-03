@@ -70,7 +70,10 @@ class AccountInfo {
   final int usd; // доллары в центах
   final int savings; // накопления в центах
   final double savingsFrac;
-  final double savingsPerDay; // центов в день
+  final double savingsPerDay; // центов в день (примерно)
+  final double savingsRate; // долларов с доллара в час
+  final double savingsNextGain; // центов (с долями) в ближайшее начисление
+  final int savingsNextMs; // через сколько мс ближайшее начисление (на момент загрузки)
   final List<int> dailyRewards;
   final int dailyDay; // какой день серии сегодня (0..6)
   final bool dailyClaimed;
@@ -117,6 +120,9 @@ class AccountInfo {
     this.savings = 0,
     this.savingsFrac = 0,
     this.savingsPerDay = 0,
+    this.savingsRate = 0.000042,
+    this.savingsNextGain = 0,
+    this.savingsNextMs = 0,
     this.dailyRewards = const [1000, 2000, 1000, 1500, 5000, 1000, 7000],
     this.dailyDay = 0,
     this.dailyClaimed = true,
@@ -127,10 +133,14 @@ class AccountInfo {
     this.designs = const [],
   });
 
-  // Накопления с процентами на эту секунду (в центах, с долями).
+  // Накопления в центах с долями (начисления приходят в начале каждого часа).
   double savingsNow() {
-    double days = DateTime.now().difference(fetchedAt).inMilliseconds / 86400000.0;
-    return savings + savingsFrac + savingsPerDay * days;
+    return savings + savingsFrac;
+  }
+
+  // Когда (по часам телефона) ближайшее начисление на накопления.
+  DateTime savingsNextAt() {
+    return fetchedAt.add(Duration(milliseconds: savingsNextMs));
   }
 
   DeckInfo? deckById(String id) {
@@ -203,6 +213,11 @@ class AccountInfo {
       savings: _int(j['savings']),
       savingsFrac: (j['savingsFrac'] is num) ? (j['savingsFrac'] as num).toDouble() : 0,
       savingsPerDay: (j['savingsPerDay'] is num) ? (j['savingsPerDay'] as num).toDouble() : 0,
+      savingsRate: (j['savingsRate'] is num) ? (j['savingsRate'] as num).toDouble() : 0.000042,
+      savingsNextGain: (j['savingsNextGain'] is num) ? (j['savingsNextGain'] as num).toDouble() : 0,
+      savingsNextMs: (j['savingsNextAt'] is num && j['serverTime'] is num)
+          ? max(0, (j['savingsNextAt'] as num).toInt() - (j['serverTime'] as num).toInt())
+          : 0,
       dailyRewards: rawRewards is List ? rawRewards.map(_int).toList() : const [1000, 2000, 1000, 1500, 5000, 1000, 7000],
       dailyDay: _int(daily['day']),
       dailyClaimed: daily['claimed'] != false,

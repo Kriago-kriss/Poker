@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,7 +24,17 @@ int? parseUsdCents(String text) {
   return (v * 100).round();
 }
 
-// Вкладка «Банк»: обмен фишек на доллары и обратно, накопления под проценты.
+// Доллары с точностью до миллионных: центы с долями -> «$0.0042».
+String preciseUsd(double cents) {
+  String text = (cents / 100).toStringAsFixed(6);
+  // Лишние нули в конце не нужны, но два знака после точки оставляем.
+  while (text.endsWith('0') && text.indexOf('.') < text.length - 3) {
+    text = text.substring(0, text.length - 1);
+  }
+  return '\$$text';
+}
+
+// Вкладка «Банк»: обмен фишек на доллары и обратно, накопления с доходом каждый час.
 class BankScreen extends StatefulWidget {
   final bool active;
 
@@ -39,6 +50,7 @@ class _BankScreenState extends State<BankScreen> {
   bool buyMode = true; // фишки -> доллары
   bool busy = false;
   Timer? ticker;
+  int refreshedAt = 0;
 
   @override
   void initState() {
@@ -46,11 +58,21 @@ class _BankScreenState extends State<BankScreen> {
     currentAccount.addListener(onAccount);
     exchange.addListener(onAccount);
     accountRequest('get');
-    // Накопления растут на глазах.
-    ticker = Timer.periodic(const Duration(milliseconds: 500), (t) {
-      if (mounted && widget.active) {
-        setState(() {});
+    // Отсчёт до начисления; пришло время - забираем новые накопления.
+    ticker = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || !widget.active) {
+        return;
       }
+      AccountInfo? a = currentAccount.value;
+      if (a != null && a.savings > 0 && DateTime.now().isAfter(a.savingsNextAt().add(const Duration(seconds: 2)))) {
+        int lastRefresh = refreshedAt;
+        int nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (nowMs - lastRefresh > 15000) {
+          refreshedAt = nowMs;
+          accountRequest('get');
+        }
+      }
+      setState(() {});
     });
   }
 
@@ -157,8 +179,17 @@ class _BankScreenState extends State<BankScreen> {
       items.add(Padding(padding: const EdgeInsets.all(30), child: Center(child: CircularProgressIndicator(color: d.accent))));
     } else {
       double savingsNow = a.savingsNow();
-      // Четыре знака после запятой - видно, как капают проценты.
-      String savingsText = '${formatUsd(savingsNow)}${((savingsNow * 100).floor() % 100).toString().padLeft(2, '0')}';
+      // Шесть знаков после запятой: начисления - миллионные доли доллара.
+      String savingsText = '${formatUsd(savingsNow)}${((savingsNow - savingsNow.floor()) * 10000).floor().toString().padLeft(4, '0')}';
+      String savingsSub = '';
+      if (a.savings > 0) {
+        Duration left = a.savingsNextAt().difference(DateTime.now());
+        int minutes = max(0, (left.inSeconds / 60).ceil());
+        String when = minutes <= 0 ? 'сейчас' : (minutes == 1 ? 'через минуту' : 'через $minutes мин');
+        savingsSub = a.savingsNextGain > 0
+            ? '+${preciseUsd(a.savingsNextGain)} $when'
+            : 'Доход пойдёт, когда деньги пролежат полный час';
+      }
       int? cents = parseUsdCents(exchange.text);
       String preview = '';
       if (cents != null) {
@@ -176,7 +207,7 @@ class _BankScreenState extends State<BankScreen> {
                 const Color(0xFF9BE7FF),
                 'Накопления',
                 savingsText,
-                sub: a.savingsPerDay > 0 ? '+${formatUsd(a.savingsPerDay)} в день' : '',
+                sub: savingsSub,
               ),
             ],
           ),
@@ -247,7 +278,9 @@ class _BankScreenState extends State<BankScreen> {
               Text('Накопления', style: TextStyle(color: d.text, fontSize: 20, fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
               Text(
-                'С каждой 1000 \$ на накоплениях капает 1 \$ в день — даже когда вы не в игре. Снять можно в любой момент.',
+                'В начале каждого часа с каждого доллара на накоплениях капает ${a.savingsRate.toStringAsFixed(6)} \$ — даже когда вы не в игре. '
+                'Доход ложится на накопления и тоже приносит доход. Положенные деньги начинают приносить доход '
+                'после первого полного часа. Снять можно в любой момент.',
                 style: TextStyle(color: d.textMuted, fontSize: 13),
               ),
               const SizedBox(height: 12),
