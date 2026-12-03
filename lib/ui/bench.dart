@@ -21,13 +21,18 @@ Map<String, dynamic> benchTableState() {
   }
   t.gameStarted = true;
   t.startHand();
-  // До флопа все уравнивают; на флопе ход доходит до нужного игрока.
+  // До флопа все уравнивают (кроме fold=k соперников, которые сбрасывают); на флопе ход доходит до нужного игрока.
+  int folds = int.tryParse(benchParams['fold'] ?? '') ?? 0;
   for (int step = 0; step < 200; step++) {
     Player p = t.playerAtSeat(t.turnSeat)!;
     if (t.stage == 'flop' && (myTurn ? p.id == 'me' : p.id != 'me')) {
       break;
     }
-    t.handleAction(p.id, p.bet < t.currentBet ? 'call' : 'check', 0);
+    bool fold = t.stage == 'preflop' && p.id != 'me' && folds > 0;
+    if (fold) {
+      folds--;
+    }
+    t.handleAction(p.id, fold ? 'fold' : (p.bet < t.currentBet ? 'call' : 'check'), 0);
   }
   Map<String, dynamic> s = t.stateFor('me', true, 'Замер', 600000);
   s['code'] = 'BNCH';

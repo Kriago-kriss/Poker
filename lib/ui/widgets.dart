@@ -74,6 +74,31 @@ class ScreenBackground extends StatelessWidget {
                 ),
               ),
             ),
+            if (perfFlag('felt', 'tile') == 'noise')
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    image: DecorationImage(
+                      image: AssetImage('assets/ui/felt_noise.png'),
+                      repeat: ImageRepeat.repeat,
+                      scale: 2,
+                      filterQuality: FilterQuality.low,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (perfFlag('felt', 'tile') == 'grad')
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(radius: 1.0, colors: [Color(0x00000000), Color(0x26000000)]),
+                  ),
+                ),
+              ),
+            ),
             Positioned.fill(child: child),
           ],
         ),

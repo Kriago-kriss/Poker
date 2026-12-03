@@ -2003,7 +2003,7 @@ class _TableScreenState extends State<TableScreen> {
 
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 350),
-      opacity: (folded || away) && !isTurn ? 0.5 : 1.0,
+      opacity: (folded || away) && !isTurn && perfFlag('fade', 'layer') == 'layer' ? 0.5 : 1.0,
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Column(mainAxisSize: MainAxisSize.min, children: column),
