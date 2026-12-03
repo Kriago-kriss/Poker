@@ -20,7 +20,7 @@ class Snowfall extends StatefulWidget {
 
 class _SnowfallState extends State<Snowfall> {
   // Полный цикл 60 секунд: снежинки падают с разной скоростью и не выглядят повторяющимися.
-  // Снег медленный: двигается вместе с общим пульсом (30 раз в секунду), а не на каждом кадре.
+  // Снег медленный: двигается вместе с общим пульсом (20 раз в секунду), а не на каждом кадре.
   final ValueNotifier<double> controller = ValueNotifier<double>(0);
   late final List<_Flake> flakes = _makeFlakes(widget.count);
 

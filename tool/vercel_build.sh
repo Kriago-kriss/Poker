@@ -20,6 +20,8 @@ flutter --version
 flutter pub get
 # Всё нужное для запуска (CanvasKit) кладём рядом с игрой, без загрузки с серверов Google.
 flutter build web --release --no-web-resources-cdn
+# CanvasKit - в папку с номером движка: телефон кэширует его надолго (см. vercel.json).
+node tool/version_canvaskit.mjs build/web
 du -sh build/web
 
 if [ "${VERCEL_ENV:-}" = "production" ]; then

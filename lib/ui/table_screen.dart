@@ -16,7 +16,6 @@ import 'decks_screen.dart' show CardViewer;
 import 'design.dart';
 import 'festive.dart';
 import 'motion.dart';
-import 'perf_flags.dart';
 import 'profile_art.dart';
 import 'settings_screen.dart';
 import 'widgets.dart';
@@ -1858,23 +1857,12 @@ class _TableScreenState extends State<TableScreen> {
     if (!isTurn) {
       return avatar;
     }
-    bool staticGlow = perfFlag('pulse', 'anim') == 'static';
     return SizedBox(
       width: size,
       height: size,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          if (staticGlow)
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: [BoxShadow(color: myGlow(d).withAlpha(150), blurRadius: 13, spreadRadius: 2)],
-                ),
-              ),
-            )
-          else
           Positioned.fill(
             child: Pulse(
               periodMs: 1400,
@@ -1914,15 +1902,12 @@ class _TableScreenState extends State<TableScreen> {
     bool winner = stage == 'handover' && ((p['won'] ?? 0) as int) > 0;
     Set<String> core = {for (dynamic c in (p['coreCards'] as List<dynamic>?) ?? const []) c as String};
 
-    String fadeMode = perfFlag('fade', 'layer');
+    // Сбросил или отошёл - место затемняется тёмной пеленой. Полупрозрачность целого места
+    // рисовалась бы отдельным слоем на каждом кадре и почти удваивала время кадра (см. PERF.md).
     bool faded = (folded || away) && !isTurn;
-    const Color clearScrim = Color(0x00000000);
-    const Color darkScrim = Color(0x8C000000);
     Widget pill = AnimatedContainer(
       duration: const Duration(milliseconds: 300),
-      foregroundDecoration: fadeMode == 'scrim'
-          ? BoxDecoration(color: faded ? darkScrim : clearScrim, borderRadius: BorderRadius.circular(16))
-          : null,
+      foregroundDecoration: BoxDecoration(color: faded ? dimScrim : clearScrim, borderRadius: BorderRadius.circular(16)),
       constraints: const BoxConstraints(minWidth: 84, maxWidth: 104),
       padding: const EdgeInsets.fromLTRB(8, avatar * 0.34 + 2, 8, 4),
       decoration: BoxDecoration(
@@ -1981,15 +1966,14 @@ class _TableScreenState extends State<TableScreen> {
       children: [
         Padding(padding: const EdgeInsets.only(top: avatar * 0.66), child: pill),
         seatAvatar(p, avatar, isTurn),
-        if (fadeMode == 'scrim')
-          IgnorePointer(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 300),
-              width: avatar,
-              height: avatar,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: faded ? darkScrim : clearScrim),
-            ),
+        IgnorePointer(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            width: avatar,
+            height: avatar,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: faded ? dimScrim : clearScrim),
           ),
+        ),
         if (isDealer) Positioned(right: -4, top: avatar * 0.5, child: dealerBadge()),
       ],
     );
@@ -2046,13 +2030,9 @@ class _TableScreenState extends State<TableScreen> {
           : tagWidget(tag));
     }
 
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 350),
-      opacity: faded && fadeMode == 'layer' ? 0.5 : 1.0,
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Column(mainAxisSize: MainAxisSize.min, children: column),
-      ),
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Column(mainAxisSize: MainAxisSize.min, children: column),
     );
   }
 

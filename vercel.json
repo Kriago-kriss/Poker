@@ -31,5 +31,25 @@
     "api/admin.js": {
       "maxDuration": 20
     }
-  }
+  },
+  "headers": [
+    {
+      "source": "/canvaskit-:rev/:path*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/assets/:path*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600, stale-while-revalidate=604800"
+        }
+      ]
+    }
+  ]
 }

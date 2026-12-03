@@ -3,7 +3,6 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
-import 'perf_flags.dart';
 
 // Плавность: появление элементов, анимированные числа, переходы между экранами.
 
@@ -161,8 +160,8 @@ class Pulse extends StatefulWidget {
 }
 
 class _PulseState extends State<Pulse> {
-  // Пульсация 30 раз в секунду, а не на каждом кадре: каждый кадр на вебе перерисовывает
-  // весь экран, а глазу 30 кадров для мягкого свечения хватает.
+  // Пульсация вместе с общим пульсом (20 раз в секунду), а не на каждом кадре: каждый кадр
+  // на вебе перерисовывает весь экран, а медленному мягкому свечению этого хватает.
   @override
   void initState() {
     super.initState();
@@ -188,8 +187,9 @@ class _PulseState extends State<Pulse> {
   }
 }
 
-// Общий «пульс» для всего, что тикает (свечение, отсчёты, снег): один таймер на приложение.
-// Все тикающие виджеты обновляются в одном и том же кадре - кадров вдвое меньше, и они ровные.
+// Общий «пульс» для всего, что тикает (свечение, отсчёты, снег): один таймер на приложение,
+// 20 раз в секунду. Все тикающие виджеты обновляются в одном кадре. 20 вместо 30 - на четверть
+// меньше работы за столом, а полоска хода сдвигается за шаг меньше чем на 2 точки (см. PERF.md).
 class Heartbeat {
   static final Set<VoidCallback> _listeners = {};
   static Timer? _timer;
@@ -197,7 +197,7 @@ class Heartbeat {
 
   static void add(VoidCallback listener) {
     _listeners.add(listener);
-    _timer ??= Timer.periodic(Duration(milliseconds: int.tryParse(perfFlag('hb', '33')) ?? 33), (t) {
+    _timer ??= Timer.periodic(const Duration(milliseconds: 50), (t) {
       for (VoidCallback l in List<VoidCallback>.of(_listeners)) {
         l();
       }

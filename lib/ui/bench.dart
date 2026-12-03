@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 
 import 'package:poker_engine/table.dart';
 
-import 'perf_flags.dart';
 import 'table_screen.dart';
 
 // Замеры плавности: стол без сервера, всегда одинаковый. Открывается адресом
 // /?bench=table&n=8&turn=me (n - игроков, turn=me - ход мой, иначе ход соперника).
-// Флаги в адресе (perf=...) включают проверяемые варианты отрисовки, чтобы сравнить их в одной сборке.
+// fold=k - сколько соперников сбросили карты, skin=колода. Результаты замеров - в PERF.md.
+
+final Map<String, String> benchParams = Uri.base.queryParameters;
 
 bool get benchMode => benchParams['bench'] == 'table';
 

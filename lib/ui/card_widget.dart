@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import 'package:poker_engine/cards.dart';
 import 'design.dart';
-import 'perf_flags.dart';
 
 // Открытая карта, нарисованная без картинок: ранг и масть.
 // Цвета и шрифт берутся из выбранного дизайна.
@@ -55,18 +54,15 @@ const Map<String, Color> imageDeckFills = {
   'stairs': Color(0xFF3A1A0C),
 };
 
-// Тени карт. Замер: perf=shadow:blur|flat|none.
-final String _shadowMode = perfFlag('shadow', 'blur');
-final List<BoxShadow> cardShadow = _shadowMode == 'none'
-    ? const []
-    : (_shadowMode == 'flat'
-        ? const [BoxShadow(color: Color(0x66000000), offset: Offset(1, 2.5))]
-        : const [BoxShadow(color: Color(0x77000000), blurRadius: 4, offset: Offset(1, 3))]);
-final List<BoxShadow> backShadow = _shadowMode == 'none'
-    ? const []
-    : (_shadowMode == 'flat'
-        ? const [BoxShadow(color: Color(0x55000000), offset: Offset(1, 2))]
-        : const [BoxShadow(color: Color(0x66000000), blurRadius: 3, offset: Offset(1, 2))]);
+// Тени карт - чёткие, без размытия: размытые тени двух десятков карт перерисовывались
+// на каждом кадре и съедали заметную часть времени кадра (см. PERF.md).
+const List<BoxShadow> cardShadow = [BoxShadow(color: Color(0x66000000), offset: Offset(1, 2.5))];
+const List<BoxShadow> backShadow = [BoxShadow(color: Color(0x55000000), offset: Offset(1, 2))];
+
+// Затемнение карты (не входит в комбинацию, игрок сбросил) - тёмной пеленой поверх карты.
+// Полупрозрачность целой карты рисуется отдельным слоем, а пелена - одним прямоугольником.
+const Color dimScrim = Color(0x8C000000);
+const Color clearScrim = Color(0x00000000);
 
 // Неоновые масти: пики фиолетовые, червы розовые, бубны голубые, трефы салатовые.
 const List<Color> neonSuitColors = [Color(0xFFB388FF), Color(0xFFFF4DA6), Color(0xFF4DE8FF), Color(0xFFB6FF4D)];
@@ -173,13 +169,14 @@ class CardFace extends StatelessWidget {
     }
 
     Color? glow = highlight;
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 300),
-      opacity: dimmed ? 0.45 : 1.0,
-      child: AnimatedContainer(
+    return AnimatedContainer(
         duration: const Duration(milliseconds: 300),
         width: width,
         height: height,
+        foregroundDecoration: BoxDecoration(
+          color: dimmed ? dimScrim : clearScrim,
+          borderRadius: BorderRadius.circular(width * 0.12),
+        ),
         decoration: BoxDecoration(
           color: d.cardFace,
           borderRadius: BorderRadius.circular(width * 0.12),
@@ -193,7 +190,6 @@ class CardFace extends StatelessWidget {
           ],
         ),
         child: content,
-      ),
     );
   }
 
@@ -201,13 +197,14 @@ class CardFace extends StatelessWidget {
   Widget _framed(BuildContext context, Widget inner, Color edge) {
     Color? glow = highlight;
     double radius = width * 0.1;
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 300),
-      opacity: dimmed ? 0.45 : 1.0,
-      child: AnimatedContainer(
+    return AnimatedContainer(
         duration: const Duration(milliseconds: 300),
         width: width,
         height: width * 1.4,
+        foregroundDecoration: BoxDecoration(
+          color: dimmed ? dimScrim : clearScrim,
+          borderRadius: BorderRadius.circular(radius),
+        ),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(radius),
           border: Border.all(color: glow ?? edge.withAlpha(200), width: glow == null ? max(0.8, width * 0.015) : max(2.0, width * 0.07)),
@@ -217,7 +214,6 @@ class CardFace extends StatelessWidget {
           ],
         ),
         child: ClipRRect(borderRadius: BorderRadius.circular(radius), child: inner),
-      ),
     );
   }
 }

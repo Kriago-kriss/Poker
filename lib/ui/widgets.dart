@@ -2,7 +2,6 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
-import 'perf_flags.dart';
 import 'design.dart';
 import 'festive.dart';
 
@@ -58,7 +57,7 @@ class ScreenBackground extends StatelessWidget {
         child: Stack(
           children: [
             // Фактура - готовая плитка-картинка: один рисунок вместо тысяч точек на каждом кадре.
-            if (perfFlag('felt', 'tile') == 'tile')
+            // Затемнение к краям убрано: ещё один слой на весь экран на каждом кадре (см. PERF.md).
             const Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(
@@ -69,32 +68,6 @@ class ScreenBackground extends StatelessWidget {
                       scale: 2,
                       filterQuality: FilterQuality.low,
                     ),
-                    gradient: RadialGradient(radius: 1.0, colors: [Color(0x00000000), Color(0x26000000)]),
-                  ),
-                ),
-              ),
-            ),
-            if (perfFlag('felt', 'tile') == 'noise')
-            const Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    image: DecorationImage(
-                      image: AssetImage('assets/ui/felt_noise.png'),
-                      repeat: ImageRepeat.repeat,
-                      scale: 2,
-                      filterQuality: FilterQuality.low,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (perfFlag('felt', 'tile') == 'grad')
-            const Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(radius: 1.0, colors: [Color(0x00000000), Color(0x26000000)]),
                   ),
                 ),
               ),
