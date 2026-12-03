@@ -833,6 +833,9 @@ class _PromosTabState extends State<_PromosTab> {
     for (String id in jsonStrings(p['designs'])) {
       parts.add('оформление «${designById(id).title}»');
     }
+    for (String id in jsonStrings(p['decks'])) {
+      parts.add('колода «${deckNames[id] ?? id}»');
+    }
     return parts.join(', ');
   }
 
@@ -908,9 +911,18 @@ class RewardPicker extends StatelessWidget {
   final Set<String> titles;
   final Set<String> avatars;
   final Set<String>? designs; // секретные оформления (только в промокодах)
+  final Set<String>? decks; // колоды целиком (только в промокодах)
   final VoidCallback onChanged;
 
-  const RewardPicker({super.key, required this.frames, required this.titles, required this.avatars, this.designs, required this.onChanged});
+  const RewardPicker({
+    super.key,
+    required this.frames,
+    required this.titles,
+    required this.avatars,
+    this.designs,
+    this.decks,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -924,9 +936,20 @@ class RewardPicker extends StatelessWidget {
     }
 
     Set<String>? designSet = designs;
+    Set<String>? deckSet = decks;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (deckSet != null)
+          adminSection(
+            d,
+            'Колоды целиком',
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (MapEntry<String, String> e in deckNames.entries)
+                if (e.key != 'classic')
+                  _PromoDeckTile(deck: e.key, name: e.value, selected: deckSet.contains(e.key), onTap: () => flip(deckSet, e.key)),
+            ]),
+          ),
         if (designSet != null)
           adminSection(
             d,
@@ -959,6 +982,59 @@ class RewardPicker extends StatelessWidget {
             ]),
           ),
       ],
+    );
+  }
+}
+
+// Колода в промокоде: две карты этой колоды, название и переключатель.
+class _PromoDeckTile extends StatelessWidget {
+  final String deck;
+  final String name;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _PromoDeckTile({required this.deck, required this.name, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    PokerDesign d = designOf(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          decoration: BoxDecoration(
+            color: selected ? d.accent.withAlpha(36) : const Color(0x00000000),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: selected ? d.accent : d.surfaceBorder, width: selected ? 2 : 1),
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 62,
+                height: 50,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(left: 0, top: 4, child: Transform.rotate(angle: -0.18, child: CardBack(width: 32, skin: deck))),
+                    Positioned(left: 22, top: 2, child: Transform.rotate(angle: 0.1, child: CardFace(code: 'As', width: 32, skin: deck))),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('«$name»', style: TextStyle(color: d.text, fontSize: 16, fontWeight: FontWeight.w800)),
+                  Text('Все 52 карты сразу', style: TextStyle(color: d.textMuted, fontSize: 13)),
+                ]),
+              ),
+              Icon(selected ? Icons.check_circle_rounded : Icons.circle_outlined, color: selected ? d.accent : d.textMuted),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1038,6 +1114,7 @@ class _PromoEditScreenState extends State<PromoEditScreen> {
   Set<String> titles = {};
   Set<String> avatars = {};
   Set<String> designs = {};
+  Set<String> decks = {};
   bool busy = false;
 
   bool get editing => widget.promo != null;
@@ -1057,6 +1134,7 @@ class _PromoEditScreenState extends State<PromoEditScreen> {
       titles = jsonStrings(p['titles']).toSet();
       avatars = jsonStrings(p['avatars']).toSet();
       designs = jsonStrings(p['designs']).toSet();
+      decks = jsonStrings(p['decks']).toSet();
     } else {
       generate();
     }
@@ -1089,6 +1167,7 @@ class _PromoEditScreenState extends State<PromoEditScreen> {
       'titles': titles.toList(),
       'avatars': avatars.toList(),
       'designs': designs.toList(),
+      'decks': decks.toList(),
     });
     if (!mounted) {
       return;
@@ -1160,7 +1239,14 @@ class _PromoEditScreenState extends State<PromoEditScreen> {
                   ]),
                 ]),
               ),
-              RewardPicker(frames: frames, titles: titles, avatars: avatars, designs: designs, onChanged: () => setState(() {})),
+              RewardPicker(
+                frames: frames,
+                titles: titles,
+                avatars: avatars,
+                designs: designs,
+                decks: decks,
+                onChanged: () => setState(() {}),
+              ),
               const SizedBox(height: 18),
               AccentButton(label: busy ? 'Сохраняем…' : (editing ? 'Сохранить' : 'Создать'), icon: Icons.check_rounded, onPressed: busy ? null : save),
             ],

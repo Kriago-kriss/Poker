@@ -6,6 +6,7 @@ import '../storage.dart';
 import 'admin_screen.dart';
 import 'design.dart';
 import 'festive.dart';
+import 'shell.dart' show shellTab, tabDecks;
 import 'widgets.dart';
 
 // Настройки: выбор дизайна (меняется сразу, даже во время игры) и промокоды.
@@ -92,6 +93,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       if (enable == true && unlocked != null && mounted) {
         chooseDesign(unlocked);
+      }
+      if (result.decks.isNotEmpty && mounted) {
+        // Колода пришла целиком: предлагаем сразу собрать её.
+        bool? go = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Новая колода!'),
+            content: Text(
+              'Все 52 карты уже у вас. Откройте вкладку «Колоды», нажмите «Собрать», потом «Использовать».',
+              style: const TextStyle(fontSize: 16),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Позже')),
+              TextButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('К колодам')),
+            ],
+          ),
+        );
+        if (go == true && mounted) {
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          shellTab.value = tabDecks;
+        }
       }
     } else {
       telegramHaptic('rigid');

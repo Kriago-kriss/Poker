@@ -2,7 +2,9 @@
 // аватарки, рамки, приписки, достижения, колоды, промокоды и права администратора.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { avatarUrl, Catalog, findAvatar, findFrame, findTitle, mediaKey } from './catalog.js';
-import { CARD_CODES, countCards, DECKS, EMPTY_CARDS, isCollectible } from './decks.js';
+import { CARD_CODES, countCards, deckName, DECKS, EMPTY_CARDS, isCollectible } from './decks.js';
+
+const FULL_DECK = '1'.repeat(CARD_CODES.length);
 
 // Аккаунт хранится в базе одним документом с версией (как стол), поэтому две копии сервера
 // не затрут изменения друг друга.
@@ -857,12 +859,23 @@ export class Accounts {
           acc.designs.push(d);
         }
       }
+      // Колода целиком: все 52 карты. Собрать и включить её игрок может сам во вкладке «Колоды».
+      for (const deck of promo.decks) {
+        if (isCollectible(deck)) {
+          acc.cards[deck] = FULL_DECK;
+        }
+      }
       return {};
     });
     if (r.error) {
       return r;
     }
-    return { ...r, message: promoMessage(promo, cat), designs: promo.designs.filter(isSecretDesign) };
+    return {
+      ...r,
+      message: promoMessage(promo, cat),
+      designs: promo.designs.filter(isSecretDesign),
+      decks: promo.decks.filter(isCollectible),
+    };
   }
 
   // ------------------------------------------------------------ промокоды (для админа)
@@ -883,7 +896,7 @@ export class Accounts {
       }
       out.push({
         code: p.code, mode: p.mode, uses: p.uses, until: p.until, chips: p.chips, usd: p.usd,
-        frames: p.frames, titles: p.titles, avatars: p.avatars, designs: p.designs, used: p.usedBy.length,
+        frames: p.frames, titles: p.titles, avatars: p.avatars, designs: p.designs, decks: p.decks, used: p.usedBy.length,
       });
     }
     out.sort((a, b) => a.code.localeCompare(b.code));
@@ -891,7 +904,7 @@ export class Accounts {
   }
 
   // mode: 'uses' - N раз (потом удаляется), 'until' - до даты, 'forever' - бессрочно.
-  async savePromo({ code, mode, uses, until, chips, usd, frames, titles, avatars, designs }) {
+  async savePromo({ code, mode, uses, until, chips, usd, frames, titles, avatars, designs, decks }) {
     const c = normalizePromo(code);
     if (c.length < 3) {
       return { error: 'Промокод - от 3 букв или цифр' };
@@ -918,8 +931,9 @@ export class Accounts {
     const ti = [...new Set((titles || []).filter((t) => findTitle(cat, t)))];
     const av = [...new Set((avatars || []).filter((a) => findAvatar(cat, a)))];
     const de = [...new Set((Array.isArray(designs) ? designs : []).filter(isSecretDesign))];
-    if (ch === 0 && us === 0 && fr.length === 0 && ti.length === 0 && av.length === 0 && de.length === 0) {
-      return { error: 'Добавьте в промокод фишки, доллары, рамку, приписку, аватарку или оформление' };
+    const dk = [...new Set((Array.isArray(decks) ? decks : []).map(String).filter(isCollectible))];
+    if (ch === 0 && us === 0 && fr.length === 0 && ti.length === 0 && av.length === 0 && de.length === 0 && dk.length === 0) {
+      return { error: 'Добавьте в промокод фишки, доллары, рамку, приписку, аватарку, оформление или колоду' };
     }
     const key = promoKey(c);
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -927,7 +941,7 @@ export class Accounts {
       const old = cur ? upgradePromo(JSON.parse(cur.text)) : null;
       const promo = {
         code: c, mode: m, uses: m === 'uses' ? u : 0, until: m === 'until' ? end : 0,
-        chips: ch, usd: us, frames: fr, titles: ti, avatars: av, designs: de,
+        chips: ch, usd: us, frames: fr, titles: ti, avatars: av, designs: de, decks: dk,
         usedBy: old ? old.usedBy : [], createdAt: old ? old.createdAt : Date.now(),
       };
       const r = await this.store.casDoc(key, cur ? cur.v : 0, JSON.stringify(promo));
@@ -1050,6 +1064,7 @@ function upgradePromo(p) {
   p.titles = p.titles || [];
   p.avatars = p.avatars || [];
   p.designs = p.designs || [];
+  p.decks = p.decks || [];
   p.usedBy = p.usedBy || [];
   return p;
 }
@@ -1079,6 +1094,9 @@ function promoMessage(promo, cat) {
   }
   for (const d of promo.designs) {
     parts.push(designName(d).toLowerCase());
+  }
+  for (const deck of promo.decks) {
+    parts.push(`колода «${deckName(deck)}» (все 52 карты)`);
   }
   return parts.length ? `Получено: ${parts.join(', ')}` : 'Промокод принят';
 }

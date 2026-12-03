@@ -205,6 +205,28 @@ test('промокоды: по числу, по времени, бессрочн
   assert.equal(publicAccount(r.account, cat).titleText, 'Дрон');
 });
 
+test('промокод с колодой: все 52 карты, потом собрать и включить', async () => {
+  const { accounts, cat } = await setup();
+  await accounts.touch('tg1', 'Коля', '');
+  let r = await accounts.savePromo({ code: 'deck1', mode: 'uses', uses: 5, decks: ['stairs', 'classic', 'nope'] });
+  assert.ok(r.ok, r.error);
+  assert.deepEqual(r.promo.decks, ['stairs']); // «Классика» и так у всех, неизвестные отбрасываются
+  assert.deepEqual((await accounts.listPromos()).find((p) => p.code === 'DECK1').decks, ['stairs']);
+  r = await accounts.savePromo({ code: 'deck2', mode: 'forever', decks: ['classic'] });
+  assert.match(r.error, /колоду/);
+  r = await accounts.redeemPromo('tg1', 'deck1');
+  assert.ok(!r.error, r.error);
+  assert.deepEqual(r.decks, ['stairs']);
+  assert.match(r.message, /колода «Бесконечная лестница»/);
+  const deck = publicAccount(r.account, cat).decks.find((d) => d.id === 'stairs');
+  assert.equal(deck.count, 52);
+  assert.equal(deck.built, false);
+  r = await accounts.deckAction('tg1', 'build', 'stairs');
+  assert.ok(!r.error, r.error);
+  r = await accounts.deckAction('tg1', 'use', 'stairs');
+  assert.equal(r.account.deck, 'stairs');
+});
+
 test('секретное новогоднее оформление - только по промокоду', async () => {
   const { accounts, cat } = await setup();
   await accounts.touch('tg1', 'Коля', '');

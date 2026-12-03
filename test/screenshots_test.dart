@@ -414,7 +414,7 @@ void main() {
 
   testWidgets('promo with secret design', skip: skipScreens, (WidgetTester tester) async {
     await setPhone(tester);
-    await tester.pumpWidget(app(neonDesign, const PromoEditScreen(promo: {'code': 'SNOW2027', 'mode': 'forever', 'designs': ['newyear'], 'chips': 2027})));
+    await tester.pumpWidget(app(neonDesign, const PromoEditScreen(promo: {'code': 'SNOW2027', 'mode': 'forever', 'designs': ['newyear'], 'decks': ['stairs'], 'chips': 2027})));
     await shot(tester, 'neon_24_promo_design');
   });
 

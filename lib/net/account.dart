@@ -290,8 +290,17 @@ class AccountResult {
   final String message;
   final AccountInfo? account;
   final List<String> designs; // промокод открыл оформление
+  final List<String> decks; // промокод дал колоды целиком
 
-  AccountResult({required this.ok, required this.error, required this.claimed, required this.account, this.message = '', this.designs = const []});
+  AccountResult({
+    required this.ok,
+    required this.error,
+    required this.claimed,
+    required this.account,
+    this.message = '',
+    this.designs = const [],
+    this.decks = const [],
+  });
 }
 
 // Последний известный аккаунт - экраны перерисовываются, когда он меняется.
@@ -326,6 +335,7 @@ Future<AccountResult> accountRequest(String action, [Map<String, dynamic> extra 
       message: (data['message'] ?? '').toString(),
       account: account,
       designs: AccountInfo._strings(data['designs']),
+      decks: AccountInfo._strings(data['decks']),
     );
   } catch (e) {
     return AccountResult(ok: false, error: 'Ошибка сервера', claimed: 0, account: null);
