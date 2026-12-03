@@ -85,11 +85,15 @@ class CardFace extends StatelessWidget {
         // Совсем мелкая карта (у соперников): картинку не разглядеть - только крупные ранг и масть.
         return _framed(context, _MiniFace(card: card, width: width, style: style), imageDeckFrames[deck]!);
       }
-      Widget picture = Image.asset(
-        'assets/decks/$deck/$code.webp',
-        fit: BoxFit.cover,
-        filterQuality: FilterQuality.medium,
-        errorBuilder: (context, error, stack) => ColoredBox(color: imageDeckFills[deck]!),
+      // Пока картинка грузится, под ней цвет колоды, а не дырка в столе.
+      Widget picture = ColoredBox(
+        color: imageDeckFills[deck]!,
+        child: Image.asset(
+          'assets/decks/$deck/$code.webp',
+          fit: BoxFit.cover,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (context, error, stack) => const SizedBox.expand(),
+        ),
       );
       if (width < 58) {
         // Средняя карта: уголок картинки мелкий, поверх - чёткий ранг и масть.
@@ -584,8 +588,11 @@ class CardBack extends StatelessWidget {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(width * 0.1),
           child: imageDeckFrames.containsKey(deck)
-              ? Image.asset('assets/decks/$deck/back.webp', fit: BoxFit.cover, filterQuality: FilterQuality.medium,
-                  errorBuilder: (context, error, stack) => ColoredBox(color: imageDeckFills[deck]!))
+              ? ColoredBox(
+                  color: imageDeckFills[deck]!,
+                  child: Image.asset('assets/decks/$deck/back.webp', fit: BoxFit.cover, filterQuality: FilterQuality.medium,
+                      errorBuilder: (context, error, stack) => const SizedBox.expand()),
+                )
               : CustomPaint(painter: _SkinBackPainter(deck)),
         ),
       );

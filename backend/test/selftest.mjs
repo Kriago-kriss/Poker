@@ -32,6 +32,25 @@ function check(ok, what) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Уйти из-за стола. Если в этот момент подключение переходило на другую копию сервера,
+// сообщение могло потеряться - повторяем, как повторил бы игрок.
+async function leaveTable(bot, what) {
+  const started = Date.now();
+  let sentAt = 0;
+  while (!bot.left) {
+    if (Date.now() - started > 20000) {
+      check(false, `не дождались: ${what}`);
+      return false;
+    }
+    if (Date.now() - sentAt > 2000) {
+      bot.send({ type: 'leave' });
+      sentAt = Date.now();
+    }
+    await sleep(20);
+  }
+  return true;
+}
+
 async function waitFor(condition, what, ms = 10000) {
   const started = Date.now();
   while (!condition()) {
@@ -526,8 +545,7 @@ async function main() {
 
   // --- Хозяин уходит - хозяином становится другой.
   const b4 = bots[4];
-  tg.send({ type: 'leave' });
-  await waitFor(() => tg.left, 'хозяин вышел');
+  await leaveTable(tg, 'хозяин вышел');
   await waitFor(() => b4.state && !b4.state.players.some((p) => p.id === 'tg42') &&
     b4.state.log.some((line) => line.endsWith('теперь хозяин стола')), 'хозяин сменился', 10000);
 
@@ -626,8 +644,7 @@ async function main() {
   await waitFor(() => solo.state.handNumber >= 6, 'с ботами сыграно 6 раздач', 60000);
   const botMoves = solo.state.log.filter((line) => /^Бот .+: (фолд|чек|колл|рейз|ставка|олл-ин)/.test(line)).length;
   check(botMoves > 0, `боты ходят сами: ${botMoves}`);
-  solo.send({ type: 'leave' });
-  await waitFor(() => solo.left, 'хозяин стола с ботами вышел');
+  await leaveTable(solo, 'хозяин стола с ботами вышел');
   await sleep(800);
   const accs2 = await allAccounts();
   check(!accs2.some((acc) => acc.id.startsWith('bot_')), 'у ботов нет аккаунтов');

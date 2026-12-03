@@ -197,10 +197,28 @@ class _TableScreenState extends State<TableScreen> {
 
   // ------------------------------------------------------------ события от сервера
 
+  // Колоду-картинку стола загружаем заранее, по одной карте: открытые карты появляются сразу, без пустых рамок.
+  String precachedSkin = '';
+
+  Future<void> precacheDeck(String skin) async {
+    if (precachedSkin == skin || !imageDeckFrames.containsKey(skin) || widget.previewState != null) {
+      return;
+    }
+    precachedSkin = skin;
+    List<String> names = ['back', for (String r in '23456789TJQKA'.split('')) for (String suit in 'shdc'.split('')) '$r$suit'];
+    for (String name in names) {
+      if (!mounted || precachedSkin != skin) {
+        return;
+      }
+      await precacheImage(AssetImage('assets/decks/$skin/$name.webp'), context);
+    }
+  }
+
   void handleState(Map<String, dynamic> s) {
     if (!mounted) {
       return;
     }
+    precacheDeck((s['skin'] ?? 'classic').toString());
     Map<String, dynamic>? actions = s['actions'] as Map<String, dynamic>?;
     String newActionsKey = '';
     if (actions != null) {
@@ -1210,7 +1228,8 @@ class _TableScreenState extends State<TableScreen> {
         Offset(w - colX, midY),
         Offset(colX + seatW + 8, topY),
         Offset(w - colX - seatW - 8, topY),
-        Offset(cx, topY),
+        // Седьмой соперник - внизу слева рядом со мной: верх по центру остаётся картам стола.
+        Offset(colX + seatW + 8, h - seatH / 2 - 2),
       ];
       int opponents = n - first;
       List<int> order = opponents == 1 ? [1] : [0, 1, 2, 3, 4, 5, 6];
@@ -2302,8 +2321,8 @@ class _TableScreenState extends State<TableScreen> {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: tall ? [d.background.withAlpha(0), d.background.withAlpha(235), d.background.withAlpha(245)] : [d.background.withAlpha(0), d.background.withAlpha(0), d.background.withAlpha(0)],
-          stops: const [0, 0.18, 1],
+          colors: tall ? [d.background.withAlpha(0), d.background, d.background] : [d.background.withAlpha(0), d.background.withAlpha(0), d.background.withAlpha(0)],
+          stops: const [0, 0.14, 1],
         ),
       ),
       child: area,
@@ -2503,9 +2522,9 @@ class _TableScreenState extends State<TableScreen> {
         quickButton('Олл-ин', maxTo, minTo, maxTo),
       ];
       if (wide) {
-        // Боком: быстрые суммы и сумма в одной строке, ползунок под ними.
+        // Боком: быстрые суммы и сумма в одной строке, ползунок - между «Назад» и «Рейз» (ниже).
         column.add(Row(children: [...quick, valueText]));
-        column.add(SizedBox(height: 32, child: slider));
+        column.add(const SizedBox(height: 6));
       } else {
         column.add(Row(children: [Expanded(child: slider), valueText]));
         column.add(Row(children: quick));
@@ -2519,10 +2538,18 @@ class _TableScreenState extends State<TableScreen> {
       } else {
         label = 'Рейз до ${formatChips(value)}';
       }
+      Widget confirm = AccentButton(
+        label: label,
+        height: wide ? buttonH : 56,
+        fontSize: wide ? 17 : 19,
+        onPressed: () {
+          sendRaise(minTo, maxTo);
+        },
+      );
       column.add(Row(
         children: [
           SizedBox(
-            width: 100,
+            width: wide ? 96 : 100,
             child: SecondaryButton(
               label: 'Назад',
               height: wide ? buttonH : 56,
@@ -2535,16 +2562,12 @@ class _TableScreenState extends State<TableScreen> {
             ),
           ),
           const SizedBox(width: 10),
-          Expanded(
-            child: AccentButton(
-              label: label,
-              height: wide ? buttonH : 56,
-              fontSize: 19,
-              onPressed: () {
-                sendRaise(minTo, maxTo);
-              },
-            ),
-          ),
+          if (wide) ...[
+            Expanded(child: slider),
+            const SizedBox(width: 10),
+            SizedBox(width: 210, child: confirm),
+          ] else
+            Expanded(child: confirm),
         ],
       ));
       return Column(mainAxisSize: MainAxisSize.min, children: column);
@@ -2694,7 +2717,7 @@ class _TableScreenState extends State<TableScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 3),
         child: SecondaryButton(
           label: label,
-          height: 40,
+          height: wideScreen ? 34 : 40,
           fontSize: 14,
           onPressed: () {
             setState(() {
