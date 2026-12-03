@@ -75,6 +75,10 @@ class _TableScreenState extends State<TableScreen> {
   bool raiseOpen = false;
   double raiseValue = 0;
   String actionsKey = '';
+  // Ход отправлен: кнопки прячем сразу, не дожидаясь ответа сервера. Если ответа нет
+  // (или сервер не принял ход) - кнопки возвращаются.
+  String sentActionsKey = '';
+  Timer? sentTimer;
 
   @override
   void initState() {
@@ -85,7 +89,14 @@ class _TableScreenState extends State<TableScreen> {
       enter: widget.enter,
     );
     client.onState = handleState;
-    client.onError = showMessage;
+    client.onError = (String message) {
+      if (mounted && sentActionsKey.isNotEmpty) {
+        setState(() {
+          sentActionsKey = '';
+        });
+      }
+      showMessage(message);
+    };
     client.onFatal = handleFatal;
     client.onFull = handleFull;
     client.onRetrying = (int attempt) {
@@ -119,6 +130,7 @@ class _TableScreenState extends State<TableScreen> {
 
   @override
   void dispose() {
+    sentTimer?.cancel();
     client.close();
     super.dispose();
   }
@@ -475,11 +487,28 @@ class _TableScreenState extends State<TableScreen> {
   void sendRaise(int minTo, int maxTo) {
     int amount = roundedRaise(minTo, maxTo);
     if (amount >= maxTo) {
-      client.sendAction('allin', 0);
+      act('allin', 0);
     } else {
-      client.sendAction('raise', amount);
+      act('raise', amount);
     }
+  }
+
+  // Сделать ход. Повторное нажатие, пока ход летит на сервер, ничего не отправляет.
+  void act(String action, int amount) {
+    if (actionsKey.isEmpty || sentActionsKey == actionsKey) {
+      return;
+    }
+    client.sendAction(action, amount);
+    sentTimer?.cancel();
+    sentTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted && sentActionsKey.isNotEmpty) {
+        setState(() {
+          sentActionsKey = '';
+        });
+      }
+    });
     setState(() {
+      sentActionsKey = actionsKey;
       raiseOpen = false;
     });
   }
@@ -2293,7 +2322,7 @@ class _TableScreenState extends State<TableScreen> {
     if (s['stage'] == 'showdown' && me['mustReveal'] == true) {
       panel = buildReveal(s);
       panelKey = 'reveal';
-    } else if (actions != null) {
+    } else if (actions != null && sentActionsKey != actionsKey) {
       panel = buildActions(s, actions);
       panelKey = 'actions-${raiseOpen ? 'raise' : 'main'}';
       tall = raiseOpen;
@@ -2634,8 +2663,8 @@ class _TableScreenState extends State<TableScreen> {
       String callText = canCheck ? 'Чек' : (callAmount >= myStack ? 'Олл-ин' : 'Колл');
       String callSub = canCheck ? '' : formatChips(callAmount);
       List<Widget> items = [
-        if (!canCheck) lightActionButton(Icons.close_rounded, 'Пас', '', () => client.sendAction('fold', 0)),
-        lightActionButton(Icons.check_rounded, callText, callSub, () => client.sendAction(canCheck ? 'check' : 'call', 0)),
+        if (!canCheck) lightActionButton(Icons.close_rounded, 'Пас', '', () => act('fold', 0)),
+        lightActionButton(Icons.check_rounded, callText, callSub, () => act(canCheck ? 'check' : 'call', 0)),
         if (canRaise)
           lightActionButton(
             Icons.arrow_upward_rounded,
@@ -2643,7 +2672,7 @@ class _TableScreenState extends State<TableScreen> {
             maxTo <= minTo ? formatChips(maxTo) : formatChips(minTo),
             () {
               if (maxTo <= minTo) {
-                client.sendAction('allin', 0);
+                act('allin', 0);
               } else {
                 setState(() {
                   raiseOpen = true;
@@ -2676,7 +2705,7 @@ class _TableScreenState extends State<TableScreen> {
           foreground: d.onFoldButton,
           borderColor: d.festive ? d.accent2 : (d.goldFrame ? null : d.surfaceBorder),
           onPressed: () {
-            client.sendAction('fold', 0);
+            act('fold', 0);
           },
         ),
       ));
@@ -2701,7 +2730,7 @@ class _TableScreenState extends State<TableScreen> {
         foreground: d.onCallButton,
         borderColor: d.festive ? d.accent2 : (d.goldFrame ? null : d.surfaceBorder),
         onPressed: () {
-          client.sendAction(canCheck ? 'check' : 'call', 0);
+          act(canCheck ? 'check' : 'call', 0);
         },
       ),
     ));
@@ -2715,7 +2744,7 @@ class _TableScreenState extends State<TableScreen> {
             height: buttonH,
             fontSize: 19,
             onPressed: () {
-              client.sendAction('allin', 0);
+              act('allin', 0);
             },
           ),
         ));
@@ -2825,6 +2854,8 @@ class _TableScreenState extends State<TableScreen> {
       status = 'Вы сыграете со следующей раздачи';
     } else if (s['runout'] == true) {
       status = 'Все в олл-ине — открываем карты';
+    } else if (sentActionsKey.isNotEmpty && sentActionsKey == actionsKey) {
+      status = 'Ход отправлен…';
     } else {
       String who = '';
       for (dynamic item in s['players'] as List<dynamic>) {
