@@ -2234,17 +2234,6 @@ class _TableScreenState extends State<TableScreen> {
     if (s['stage'] != 'waiting' && me['folded'] != true) {
       handName = myHandName(s, me);
     }
-    Widget hand = AnimatedSwitcher(
-      duration: const Duration(milliseconds: 250),
-      child: Text(
-        handName,
-        key: ValueKey<String>(handName),
-        textAlign: wide ? TextAlign.left : TextAlign.center,
-        maxLines: wide ? 2 : 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(color: d.goldFrame ? d.accentLight : d.accent2, fontSize: 15, fontWeight: FontWeight.w800, height: 1.2),
-      ),
-    );
     Widget panel;
     String panelKey;
     bool tall = false;
@@ -2263,6 +2252,20 @@ class _TableScreenState extends State<TableScreen> {
       panel = buildIdle(s, me);
       panelKey = 'idle';
     }
+    if (panelKey == 'rebuy') {
+      handName = ''; // раздача кончилась, фишек нет - комбинация уже ни к чему, панели нужно место
+    }
+    Widget hand = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 250),
+      child: Text(
+        handName,
+        key: ValueKey<String>(handName),
+        textAlign: wide ? TextAlign.left : TextAlign.center,
+        maxLines: wide ? 2 : 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: d.goldFrame ? d.accentLight : d.accent2, fontSize: 15, fontWeight: FontWeight.w800, height: 1.2),
+      ),
+    );
     Widget switcher = AnimatedSwitcher(
       duration: const Duration(milliseconds: 220),
       switchInCurve: Curves.easeOutCubic,
@@ -2308,7 +2311,7 @@ class _TableScreenState extends State<TableScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(height: 24, child: Center(child: hand)),
+            if (!(tall && handName.isEmpty)) SizedBox(height: 24, child: Center(child: hand)),
             ConstrainedBox(constraints: BoxConstraints(minHeight: panelMinHeight()), child: switcher),
           ],
         ),

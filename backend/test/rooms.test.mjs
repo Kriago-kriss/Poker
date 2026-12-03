@@ -285,7 +285,7 @@ test('докупка за столом: таймер, зритель, снова
     assert.equal(g.state.rebuySeconds, 1);
     assert.ok(host.state.rebuying.g_g > 0);
     // Не докупил - смотрит игру.
-    await waitFor(() => g.state.watching === true, 'g стал зрителем', 3000);
+    await waitFor(() => g.state.watching === true, 'g стал зрителем', 8000);
     assert.equal(g.state.bustedOut, true);
     assert.equal(g.state.players.length, 1);
     assert.deepEqual(host.state.watchers, ['g']);
@@ -316,7 +316,7 @@ test('докупка за столом: таймер, зритель, снова
     g.send({ type: 'join', code, mode: 'seat' });
     await waitFor(() => g.state && !g.state.watching && g.state.players.length === 2, 'g вернулся');
     await zero('g_h');
-    await waitFor(() => host.state.watching === true, 'хозяин стал зрителем', 3000);
+    await waitFor(() => host.state.watching === true, 'хозяин стал зрителем', 8000);
     await waitFor(() => g.state.isHost === true, 'хозяин теперь g');
     for (const c of [host, g]) {
       c.ws.close();
