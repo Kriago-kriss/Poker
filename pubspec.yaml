@@ -1,7 +1,7 @@
 name: poker_friends
 description: "Покер с друзьями — Telegram Mini App (техасский холдем)"
 publish_to: 'none'
-version: 1.0.5+8
+version: 1.0.6+9
 
 environment:
   sdk: ^3.5.0
@@ -23,6 +23,7 @@ flutter:
     - assets/decks/foxmoon/
     - assets/decks/stairs/
     - assets/festive/
+    - assets/ui/
   # Свои шрифты, чтобы игра не скачивала их из интернета.
   fonts:
     - family: Roboto

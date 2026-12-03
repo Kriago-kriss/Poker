@@ -42,7 +42,8 @@ class _BonusCardState extends State<BonusCard> {
   void initState() {
     super.initState();
     ticker = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) {
+      // Экран не виден (другая вкладка или открыт стол) - не перерисовываем.
+      if (!mounted || !TickerMode.of(context)) {
         return;
       }
       if (!widget.account.bonusAvailable()) {

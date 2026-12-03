@@ -56,7 +56,22 @@ class ScreenBackground extends StatelessWidget {
         color: d.background,
         child: Stack(
           children: [
-            const Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: FeltTexturePainter())))),
+            // Фактура - готовая плитка-картинка: один рисунок вместо тысяч точек на каждом кадре.
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    image: DecorationImage(
+                      image: AssetImage('assets/ui/felt_noise.png'),
+                      repeat: ImageRepeat.repeat,
+                      scale: 2,
+                      filterQuality: FilterQuality.low,
+                    ),
+                    gradient: RadialGradient(radius: 1.0, colors: [Color(0x00000000), Color(0x26000000)]),
+                  ),
+                ),
+              ),
+            ),
             Positioned.fill(child: child),
           ],
         ),
@@ -576,30 +591,3 @@ class ChipStack extends StatelessWidget {
   }
 }
 
-// Фактура сукна: мелкие светлые и тёмные точки (всегда одинаковые).
-class FeltTexturePainter extends CustomPainter {
-  const FeltTexturePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    Paint light = Paint()..color = const Color(0x0EFFFFFF);
-    Paint dark = Paint()..color = const Color(0x12000000);
-    int seed = 12345;
-    int next() {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      return seed;
-    }
-    int count = (size.width * size.height / 90).round().clamp(0, 12000);
-    for (int i = 0; i < count; i++) {
-      double x = (next() % 10000) / 10000 * size.width;
-      double y = (next() % 10000) / 10000 * size.height;
-      canvas.drawCircle(Offset(x, y), 0.6 + (next() % 10) / 12, i.isEven ? light : dark);
-    }
-    // Чуть темнее по краям.
-    Rect r = Offset.zero & size;
-    canvas.drawRect(r, Paint()..shader = const RadialGradient(radius: 1.0, colors: [Color(0x00000000), Color(0x26000000)]).createShader(r));
-  }
-
-  @override
-  bool shouldRepaint(covariant FeltTexturePainter oldDelegate) => false;
-}

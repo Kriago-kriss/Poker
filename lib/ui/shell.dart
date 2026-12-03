@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../platform/bridge.dart';
 import 'bank_screen.dart';
+import 'card_widget.dart' show imageDeckFrames;
 import 'decks_screen.dart';
 import 'design.dart';
 import 'home_screen.dart';
@@ -33,6 +34,17 @@ class _MainShellState extends State<MainShell> {
   void initState() {
     super.initState();
     shellTab.addListener(onTab);
+    // Пока игрок на главной, заранее загружаем картинки колод: вкладка «Колоды» откроется без рывка.
+    Future<void>.delayed(const Duration(seconds: 3), () {
+      if (!mounted) {
+        return;
+      }
+      for (String deck in imageDeckFrames.keys) {
+        for (String name in ['back', 'Kh', 'As', 'Ah', 'Kd']) {
+          precacheImage(AssetImage('assets/decks/$deck/$name.webp'), context);
+        }
+      }
+    });
   }
 
   @override
@@ -76,7 +88,10 @@ class _MainShellState extends State<MainShell> {
     return Scaffold(
       body: IndexedStack(
         index: index,
-        children: [for (int i = 0; i < 5; i++) page(i)],
+        children: [
+          // Скрытые вкладки не анимируются и не перерисовываются.
+          for (int i = 0; i < 5; i++) TickerMode(enabled: i == index, child: RepaintBoundary(child: page(i))),
+        ],
       ),
       bottomNavigationBar: NavigationBarTheme(
         data: NavigationBarThemeData(
@@ -97,6 +112,8 @@ class _MainShellState extends State<MainShell> {
         ),
         child: NavigationBar(
           height: 64,
+          // Вкладка открывается сразу, без долгой анимации подсветки.
+          animationDuration: const Duration(milliseconds: 120),
           selectedIndex: index,
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
           onDestinationSelected: (int i) {

@@ -34,7 +34,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
     load();
     // Пока вкладка открыта - обновляем список.
     timer = Timer.periodic(const Duration(seconds: 6), (t) {
-      if (widget.active && mounted) {
+      if (widget.active && mounted && TickerMode.of(context)) {
         load(quiet: true);
       }
     });

@@ -94,6 +94,27 @@ PokerTable makeTable() {
   return t;
 }
 
+// Стол на n игроков на флопе (все уравнивают).
+PokerTable tableWith(int n) {
+  const List<String> names = ['Коля', 'Анна', 'Илья', 'Макс', 'Степа', 'Даша', 'Олег', 'Вика'];
+  PokerTable t = PokerTable(smallBlind: 10, bigBlind: 20, startStack: 1500, turnSeconds: 30);
+  for (int i = 0; i < n; i++) {
+    t.addPlayer(i == 0 ? 'me' : 'p$i', names[i]);
+  }
+  t.gameStarted = true;
+  t.startHand();
+  for (int step = 0; step < 80 && t.stage == 'preflop'; step++) {
+    Player p = t.playerAtSeat(t.turnSeat)!;
+    t.handleAction(p.id, p.bet < t.currentBet ? 'call' : 'check', 0);
+  }
+  return t;
+}
+
+Future<void> setLandscape(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(2340, 1080);
+  tester.view.devicePixelRatio = 2.75;
+}
+
 // Играем до флопа, где Анна ставит, а ход - мой.
 PokerTable tableOnFlop() {
   PokerTable t = makeTable();
@@ -374,6 +395,28 @@ void main() {
       w['botsCount'] = 1;
       await tester.pumpWidget(app(design, preview(w)));
       await shot(tester, '${id}_21_watcher');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('$id table sizes', skip: skipScreens, (WidgetTester tester) async {
+      // Вдвоём - карты стола крупные; боком - места сверху и по бокам.
+      for ((String, int, bool) v in [('25_headsup', 2, false), ('29_portrait8', 8, false), ('26_landscape', 4, true), ('27_landscape_hu', 2, true), ('28_landscape8', 8, true)]) {
+        if (v.$3) {
+          await setLandscape(tester);
+        } else {
+          await setPhone(tester);
+        }
+        PokerTable t = tableWith(v.$2);
+        Map<String, dynamic> s = t.stateFor('me', true, 'Стол друзей', 21000);
+        s['skin'] = 'stairs';
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(app(design, preview(s)));
+        // Картинки колоды грузятся по-настоящему - даём им время.
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+        await shot(tester, '${id}_${v.$1}');
+      }
       await tester.pumpWidget(const SizedBox());
     });
 

@@ -60,7 +60,7 @@ class _BankScreenState extends State<BankScreen> {
     accountRequest('get');
     // Отсчёт до начисления; пришло время - забираем новые накопления.
     ticker = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted || !widget.active) {
+      if (!mounted || !widget.active || !TickerMode.of(context)) {
         return;
       }
       AccountInfo? a = currentAccount.value;

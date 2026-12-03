@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -157,26 +158,32 @@ class Pulse extends StatefulWidget {
   State<Pulse> createState() => _PulseState();
 }
 
-class _PulseState extends State<Pulse> with SingleTickerProviderStateMixin {
-  late final AnimationController controller = AnimationController(
-    vsync: this,
-    duration: Duration(milliseconds: widget.periodMs),
-  )..repeat();
+class _PulseState extends State<Pulse> {
+  // Пульсация 30 раз в секунду, а не на каждом кадре: каждый кадр на вебе перерисовывает
+  // весь экран, а глазу 30 кадров для мягкого свечения хватает.
+  Timer? timer;
+  final Stopwatch clock = Stopwatch()..start();
+
+  @override
+  void initState() {
+    super.initState();
+    timer = Timer.periodic(const Duration(milliseconds: 33), (t) {
+      if (mounted && TickerMode.of(context)) {
+        setState(() {});
+      }
+    });
+  }
 
   @override
   void dispose() {
-    controller.dispose();
+    timer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (context, child) {
-        return widget.builder(context, (sin(controller.value * 2 * pi) + 1) / 2);
-      },
-    );
+    double phase = (clock.elapsedMilliseconds % widget.periodMs) / widget.periodMs;
+    return RepaintBoundary(child: widget.builder(context, (sin(phase * 2 * pi) + 1) / 2));
   }
 }
 
@@ -190,23 +197,29 @@ class EveryFrame extends StatefulWidget {
   State<EveryFrame> createState() => _EveryFrameState();
 }
 
-class _EveryFrameState extends State<EveryFrame> with SingleTickerProviderStateMixin {
-  late final AnimationController controller = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 1),
-  )..repeat();
+class _EveryFrameState extends State<EveryFrame> {
+  // Отсчёты (ход, вскрытие, докупка) обновляются 20 раз в секунду - полоска движется плавно,
+  // а стол не перерисовывается на каждом кадре.
+  Timer? timer;
+
+  @override
+  void initState() {
+    super.initState();
+    timer = Timer.periodic(const Duration(milliseconds: 50), (t) {
+      if (mounted && TickerMode.of(context)) {
+        setState(() {});
+      }
+    });
+  }
 
   @override
   void dispose() {
-    controller.dispose();
+    timer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (context, child) => widget.builder(context),
-    );
+    return RepaintBoundary(child: widget.builder(context));
   }
 }
