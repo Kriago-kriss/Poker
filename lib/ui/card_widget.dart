@@ -42,16 +42,19 @@ const Map<String, String> deckNames = {
   'neon': 'Неоновая ночь',
   'imperial': 'Имперское золото',
   'stairs': 'Бесконечная лестница',
+  'viim': 'ВИИМ',
 };
 
 // Колоды-картинки: каждая карта и рубашка - отдельный файл в assets/decks/<колода>/.
 const Map<String, Color> imageDeckFrames = {
   'foxmoon': Color(0xFFD8B25A),
   'stairs': Color(0xFFE0A84A),
+  'viim': Color(0xFF1F2231),
 };
 const Map<String, Color> imageDeckFills = {
   'foxmoon': Color(0xFF0F3B2A),
   'stairs': Color(0xFF3A1A0C),
+  'viim': Color(0xFFFFF4DE),
 };
 
 // Тени карт - чёткие, без размытия: размытые тени двух десятков карт перерисовывались
@@ -230,6 +233,7 @@ class _IndexStyle {
 const Map<String, _IndexStyle> _indexStyles = {
   'foxmoon': _IndexStyle(Color(0xFFFBF4E2), Color(0xFF1C1A17), Color(0xFFC62828)),
   'stairs': _IndexStyle(Color(0xFF3A1A0C), Color(0xFFF0C060), Color(0xFFFF6A4D)),
+  'viim': _IndexStyle(Color(0xFFFFF4DE), Color(0xFF132029), Color(0xFFA8202E)),
 };
 
 bool _isRedSuit(int suit) => suit == 1 || suit == 2;

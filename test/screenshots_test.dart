@@ -379,7 +379,7 @@ void main() {
       await setPhone(tester);
       await tester.pumpWidget(app(design, const DeckDetailScreen(deckId: 'neon')));
       await shot(tester, '${id}_18_deck_neon');
-      await tester.pumpWidget(app(design, CardViewer(skin: id == 'release' ? 'stairs' : 'foxmoon', codes: const ['Ah', 'Kd', 'Qs'], start: 'Ah')));
+      await tester.pumpWidget(app(design, CardViewer(skin: id == 'release' ? 'stairs' : (id == 'classic' ? 'viim' : 'foxmoon'), codes: const ['Ah', 'Kd', 'Qs'], start: 'Ah')));
       await shot(tester, '${id}_19_card_viewer');
       await tester.pumpWidget(const SizedBox());
     });
@@ -441,7 +441,7 @@ void main() {
         t.handleAction(p.id, p.bet < t.currentBet ? 'call' : 'check', 0);
       }
       Map<String, dynamic> s = t.stateFor('me', true, 'Стол друзей', 0);
-      s['skin'] = id == 'neon' ? 'foxmoon' : 'stairs';
+      s['skin'] = id == 'neon' ? 'foxmoon' : (id == 'classic' ? 'viim' : 'stairs');
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(app(design, preview(s)));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
