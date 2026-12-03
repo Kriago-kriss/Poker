@@ -815,17 +815,50 @@ class _TableScreenState extends State<TableScreen> {
     }
     if (isLobby(s)) {
       children.add(Expanded(child: buildLobby(s)));
-    } else {
-      children.add(Expanded(
+      return Column(children: children);
+    }
+    // Место под кнопками внизу - постоянной высоты: когда появляются кнопки хода, стол не прыгает.
+    // Высокие панели (рейз, докупка) ложатся поверх низа стола.
+    double reserve = me == null ? 0 : bottomReserve();
+    children.add(Expanded(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: reserve),
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
             return buildTable(s, me, constraints);
           },
         ),
-      ));
+      ),
+    ));
+    if (me == null) {
       children.add(buildBottomArea(s, me));
+      return Column(children: children);
     }
-    return Column(children: children);
+    return Stack(
+      children: [
+        Positioned.fill(child: Column(children: children)),
+        Positioned(left: 0, right: 0, bottom: 0, child: buildBottomArea(s, me)),
+      ],
+    );
+  }
+
+  bool get wideScreen {
+    Size size = MediaQuery.sizeOf(context);
+    return size.width > size.height * 1.3;
+  }
+
+  // Высота места под кнопками внизу: строка с комбинацией и панель с кнопками хода.
+  double bottomReserve() {
+    if (wideScreen) {
+      return panelMinHeight() + 10;
+    }
+    return 24 + panelMinHeight() + 16;
+  }
+
+  double panelMinHeight() {
+    PokerDesign d = designOf(context);
+    double buttons = wideScreen ? (d.lightActionBar ? 52 : 46) : (d.lightActionBar ? 64 : 58);
+    return 5 + (wideScreen ? 6 : 10) + buttons;
   }
 
   // ------------------------------------------------------------ комната ожидания
@@ -1105,12 +1138,9 @@ class _TableScreenState extends State<TableScreen> {
     double h = constraints.maxHeight;
     // Телефон боком: стол широкий и низкий, места - сверху и по бокам, свои карты - рядом с плашкой.
     bool landscape = w > h * 1.3;
-    double seatW = landscape ? min(100.0, w / 8.0) : min(100.0, w / 4.0);
-    double seatH = landscape ? min(110.0, (h - 60) / 2) : min(122.0, h / 3.3);
+    double seatW = landscape ? min(100.0, w / 8.0) : min(104.0, w / 3.75);
     double cx = w / 2;
     double cy = h / 2;
-    double rx = max(40.0, w / 2 - seatW / 2 - 2);
-    double ry = max(40.0, h / 2 - seatH / 2 - 2);
 
     // Игроки по порядку мест, начиная с себя.
     List<Map<String, dynamic>> ordered = [];
@@ -1141,9 +1171,32 @@ class _TableScreenState extends State<TableScreen> {
       highlightBoard = myCoreCards(s, me);
     }
 
+    // Мои карты и плашка «Вы».
+    double heroCardW = landscape ? min(62.0, h * 0.26) : min(74.0, h * 0.15);
+    double heroW = landscape ? heroCardW * 1.72 + 12 + 112 : max(132.0, heroCardW * 1.72 + 8);
+    double heroH = landscape ? max(heroCardW * 1.5, 82.0) : 26 + heroCardW * 1.45 + 56;
+
     // Где сидят соперники.
     int n = ordered.length;
     int first = me != null ? 1 : 0;
+    double seatH;
+    if (landscape) {
+      seatH = min(110.0, (h - 60) / 2);
+    } else {
+      // Места повыше, если под ними ещё остаётся полоса для крупных карт стола.
+      bool lowRow = me == null || n - first >= 5;
+      seatH = 96;
+      for (double sh = 146; sh >= 96; sh -= 2) {
+        double bandBottom = me != null ? h - heroH : h - 58 - sh;
+        if (lowRow) {
+          bandBottom = min(bandBottom, h - 58 - sh);
+        }
+        if (bandBottom - (2 * sh + 8) >= 162) {
+          seatH = sh;
+          break;
+        }
+      }
+    }
     List<Offset> seatCenters = [];
     if (landscape) {
       // Сначала углы сверху, потом бока, потом верхний ряд ближе к центру: середина остаётся картам стола.
@@ -1172,16 +1225,39 @@ class _TableScreenState extends State<TableScreen> {
       });
       seatCenters = picked;
     } else {
-      for (int k = first; k < n; k++) {
-        double angle = pi / 2 + k * 2 * pi / n;
-        seatCenters.add(Offset(cx + rx * cos(angle), cy + ry * sin(angle)));
+      // Телефон стоя: места по краям экрана, а полоса посередине на всю ширину - картам стола.
+      double colX = seatW / 2 + 2;
+      double y0 = seatH / 2 + 2;
+      double y1 = y0 + seatH + 4;
+      double yLow = h - 58 - seatH / 2;
+      double nearX = seatW / 2 + 5;
+      Offset top = Offset(cx, y0);
+      Offset topLeft = Offset(colX, y0);
+      Offset topRight = Offset(w - colX, y0);
+      Offset topNearLeft = Offset(cx - nearX, y0);
+      Offset topNearRight = Offset(cx + nearX, y0);
+      Offset left = Offset(colX, y1);
+      Offset right = Offset(w - colX, y1);
+      Offset lowLeft = Offset(colX, yLow);
+      Offset lowRight = Offset(w - colX, yLow);
+      // По часовой стрелке от меня: слева снизу вверх, сверху, справа вниз.
+      List<List<Offset>> layouts = [
+        [],
+        [top],
+        [left, right],
+        [left, top, right],
+        [left, topNearLeft, topNearRight, right],
+        [lowLeft, left, top, right, lowRight],
+        [lowLeft, left, topNearLeft, topNearRight, right, lowRight],
+        [lowLeft, left, topLeft, top, topRight, right, lowRight],
+      ];
+      if (me != null) {
+        seatCenters = layouts[min(n - 1, layouts.length - 1)];
+      } else {
+        // Зритель: первый игрок садится внизу, на место «Вы».
+        seatCenters = n == 0 ? [] : [Offset(cx, h - 58 - seatH / 2), ...layouts[min(n - 1, layouts.length - 1)]];
       }
     }
-
-    // Мои карты и плашка «Вы».
-    double heroCardW = landscape ? min(62.0, h * 0.26) : min(74.0, h * 0.15);
-    double heroW = landscape ? heroCardW * 1.72 + 12 + 112 : max(132.0, heroCardW * 1.72 + 8);
-    double heroH = landscape ? max(heroCardW * 1.5, 82.0) : 26 + heroCardW * 1.45 + 56;
 
     // Карты стола - настолько крупные, насколько позволяет свободное место.
     List<Rect> obstacles = [
@@ -1190,17 +1266,17 @@ class _TableScreenState extends State<TableScreen> {
       Rect.fromLTWH(4, h - 54, 52, 54),
       Rect.fromLTWH(w - 56, h - 54, 52, 54),
     ];
-    _BoardFit fit = fitBoard(w, h, obstacles, landscape);
+    // Сукно овального стола (у дизайнов, где стол - весь экран, ограничений нет).
+    Rect tableRect = Rect.fromLTRB(4, landscape ? 4 : seatH * 0.28, w - 4, h - 2);
+    Rect? felt = d.fullFelt ? null : tableRect.deflate(min(tableRect.width, tableRect.height) * 0.045 + 10);
+    _BoardFit fit = fitBoard(w, h, obstacles, landscape, felt);
 
     potPos = landscape ? Offset(cx - fit.width / 2 + 52, fit.top + fit.cardW * 0.7) : Offset(cx, fit.top + 16);
     List<Widget> children = [];
     // Стол: бортик и сукно.
-    children.add(Positioned(
-      left: 4,
-      right: 4,
-      top: landscape ? 4 : seatH * 0.28,
-      bottom: 2,
-      child: CustomPaint(painter: TablePainter(d)),
+    children.add(Positioned.fromRect(
+      rect: tableRect,
+      child: RepaintBoundary(child: CustomPaint(painter: TablePainter(d))),
     ));
     // Центр: банк и карты стола.
     children.add(Positioned(
@@ -1276,23 +1352,38 @@ class _TableScreenState extends State<TableScreen> {
     return Stack(clipBehavior: Clip.none, children: children);
   }
 
-  // Самые крупные карты стола, которые помещаются, не задевая игроков, и где их поставить.
+  // Самые крупные карты стола, которые помещаются, не задевая игроков (и не вылезая за бортик), и где их поставить.
   final Map<String, _BoardFit> _fitCache = {};
 
-  _BoardFit fitBoard(double w, double h, List<Rect> obstacles, bool landscape) {
-    String key = '${w.round()}x${h.round()}-$landscape-${obstacles.map((r) => '${r.left.round()},${r.top.round()}').join(';')}';
+  _BoardFit fitBoard(double w, double h, List<Rect> obstacles, bool landscape, Rect? felt) {
+    String key = '${w.round()}x${h.round()}-$landscape-${felt?.size}-${obstacles.map((r) => '${r.left.round()},${r.top.round()}').join(';')}';
     _BoardFit? cached = _fitCache[key];
     if (cached != null) {
       return cached;
     }
+    // Точка на сукне овального стола.
+    bool onFelt(Offset p) {
+      if (felt == null) {
+        return true;
+      }
+      double dx = (p.dx - felt.center.dx) / (felt.width / 2);
+      double dy = (p.dy - felt.center.dy) / (felt.height / 2);
+      return dx * dx + dy * dy <= 1;
+    }
+
+    bool rectOnFelt(Rect r) => onFelt(r.topLeft) && onFelt(r.topRight) && onFelt(r.bottomLeft) && onFelt(r.bottomRight);
+
     double preferTop = landscape ? h * 0.42 : h * 0.30;
     _BoardFit best = _BoardFit(26, preferTop, 5 * 26 + 20);
-    for (double cardW = landscape ? 64 : 70; cardW >= 26; cardW -= 2) {
+    for (double cardW = landscape ? 66 : 70; cardW >= 26; cardW -= 2) {
       double cardsW = 5 * cardW + 20;
+      double cardsH = cardW * 1.4;
       double width = landscape ? cardsW + 110 : max(cardsW, 160.0);
       // Банк над картами (боком - слева от них) и строка под картами для итогов раздачи.
-      double height = landscape ? cardW * 1.4 + 30 : 44 + cardW * 1.4 + 30;
-      double centerTop = landscape ? (h - height) * 0.42 : h * 0.46 - height / 2;
+      double above = landscape ? 0 : 44;
+      double below = landscape ? 4 : 30;
+      double height = above + cardsH + below;
+      double centerTop = landscape ? (h - height) * 0.45 : h * 0.46 - height / 2;
       double? found;
       for (double shift = 0; shift <= h && found == null; shift += 4) {
         for (double top in [centerTop - shift, centerTop + shift]) {
@@ -1301,6 +1392,11 @@ class _TableScreenState extends State<TableScreen> {
           }
           Rect r = Rect.fromLTWH(w / 2 - width / 2, top, width, height);
           if (r.left < 2 || obstacles.any((o) => o.overlaps(r))) {
+            continue;
+          }
+          // На овальном столе карты (и банк над ними) не заезжают на бортик.
+          Rect cards = Rect.fromLTWH(w / 2 - width / 2, top + above, width, cardsH);
+          if (!rectOnFelt(cards) || (above > 0 && !rectOnFelt(Rect.fromLTWH(w / 2 - 75, top + 4, 150, above - 8)))) {
             continue;
           }
           found = top;
@@ -1456,21 +1552,12 @@ class _TableScreenState extends State<TableScreen> {
         }
       }
       Widget boardRow = Row(mainAxisSize: MainAxisSize.min, children: cards);
-      if (landscape) {
-        // Боком: банк слева от карт, чтобы карты были выше.
-        boardRow = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(width: 100, child: potPill == null ? null : Center(child: potPill)),
-            const SizedBox(width: 10),
-            boardRow,
-          ],
-        );
-      }
+      // Боком банк и итоги раздачи - слева от карт, чтобы карты были выше.
+      List<Widget> extras = [];
       column.add(boardRow);
       if (stage == 'showdown') {
-        column.add(const SizedBox(height: 8));
-        column.add(Appear(
+        extras.add(const SizedBox(height: 8));
+        extras.add(Appear(
           key: ValueKey<String>('showdown-${s['handNumber']}'),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -1497,10 +1584,10 @@ class _TableScreenState extends State<TableScreen> {
         ));
       }
       if (stage == 'handover') {
-        column.add(const SizedBox(height: 8));
+        extras.add(const SizedBox(height: 8));
         List<dynamic> results = s['results'] as List<dynamic>;
         for (int i = 0; i < results.length; i++) {
-          column.add(Appear(
+          extras.add(Appear(
             key: ValueKey<String>('result-${s['handNumber']}-$i'),
             delayMs: 500 + i * 120,
             fromScale: 0.7,
@@ -1515,12 +1602,33 @@ class _TableScreenState extends State<TableScreen> {
               child: Text(
                 results[i].toString(),
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: d.goldFrame ? d.accentLight : d.accent),
+                style: TextStyle(fontSize: landscape ? 12 : 13, fontWeight: FontWeight.w800, color: d.goldFrame ? d.accentLight : d.accent),
               ),
             ),
           ));
         }
       }
+      if (landscape) {
+        List<Widget> side = [
+          if (potPill != null) potPill,
+          ...extras.skip(extras.isNotEmpty && potPill == null ? 1 : 0),
+        ];
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 104,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                ...side,
+                if (s['paused'] == true) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Пауза', style: TextStyle(color: d.text))),
+              ]),
+            ),
+            const SizedBox(width: 6),
+            boardRow,
+          ],
+        );
+      }
+      column.addAll(extras);
     }
     if (s['paused'] == true) {
       column.add(const SizedBox(height: 6));
@@ -1530,16 +1638,18 @@ class _TableScreenState extends State<TableScreen> {
   }
 
   // Открытая карта крупно: все открытые карты стола и свои, листать и крутить.
-  void zoomCard(Map<String, dynamic> s, String code) {
-    List<String> codes = [];
+  void zoomCard(Map<String, dynamic> s, String code, {List<String> first = const []}) {
+    List<String> codes = [...first];
     Map<String, dynamic>? me = findMe(s);
-    if (me != null) {
+    if (me != null && first.isEmpty) {
       for (dynamic c in me['cards'] as List<dynamic>) {
         codes.add(c as String);
       }
     }
     for (dynamic c in s['board'] as List<dynamic>) {
-      codes.add(c as String);
+      if (!codes.contains(c)) {
+        codes.add(c as String);
+      }
     }
     if (!codes.contains(code)) {
       codes.add(code);
@@ -1785,12 +1895,25 @@ class _TableScreenState extends State<TableScreen> {
 
     // Карты: рубашкой вверх, а при вскрытии - переворачиваются. Ставка рядом.
     List<Widget> under = [];
-    const double cardW = 22;
+    // Открытые карты крупнее рубашек: их нужно разглядеть. По нажатию - совсем крупно.
+    double cardW = cards.isNotEmpty ? 30 : 22;
     if ((hasCards || cards.isNotEmpty) && stage != 'waiting') {
       for (int i = 0; i < 2; i++) {
         String? code = i < cards.length ? cards[i] as String : null;
         if (i > 0) {
           under.add(const SizedBox(width: 2));
+        }
+        Widget card = FlipCard(
+          code: code,
+          width: cardW,
+          dimmed: folded,
+          highlight: code != null && core.contains(code) ? (winner ? winGlow : myGlow(d)) : null,
+        );
+        if (code != null) {
+          card = GestureDetector(
+            onTap: () => zoomCard(s, code, first: [for (dynamic c in cards) c as String]),
+            child: card,
+          );
         }
         under.add(Appear(
           key: ValueKey<String>('deal-${s['handNumber']}-${p['id']}-$i'),
@@ -1798,12 +1921,7 @@ class _TableScreenState extends State<TableScreen> {
           durationMs: 420,
           from: towardCenter * 0.85,
           fromScale: 0.5,
-          child: FlipCard(
-            code: code,
-            width: cardW,
-            dimmed: folded,
-            highlight: code != null && core.contains(code) ? (winner ? winGlow : myGlow(d)) : null,
-          ),
+          child: card,
         ));
       }
     }
@@ -2091,61 +2209,104 @@ class _TableScreenState extends State<TableScreen> {
     if (me == null) {
       return s['watching'] == true ? buildWatcherPanel(s) : const SizedBox(height: 8);
     }
+    bool wide = wideScreen;
     Map<String, dynamic>? actions = s['actions'] as Map<String, dynamic>?;
     String handName = '';
     if (s['stage'] != 'waiting' && me['folded'] != true) {
       handName = myHandName(s, me);
     }
-    List<Widget> column = [];
-    column.add(AnimatedSwitcher(
+    Widget hand = AnimatedSwitcher(
       duration: const Duration(milliseconds: 250),
-      child: handName.isEmpty
-          ? const SizedBox(key: ValueKey<String>('no-hand'), height: 0)
-          : Padding(
-              key: ValueKey<String>(handName),
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text(
-                handName,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: d.goldFrame ? d.accentLight : d.accent2, fontSize: 15, fontWeight: FontWeight.w800),
-              ),
-            ),
-    ));
+      child: Text(
+        handName,
+        key: ValueKey<String>(handName),
+        textAlign: wide ? TextAlign.left : TextAlign.center,
+        maxLines: wide ? 2 : 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: d.goldFrame ? d.accentLight : d.accent2, fontSize: 15, fontWeight: FontWeight.w800, height: 1.2),
+      ),
+    );
     Widget panel;
     String panelKey;
+    bool tall = false;
     if (s['stage'] == 'showdown' && me['mustReveal'] == true) {
       panel = buildReveal(s);
       panelKey = 'reveal';
     } else if (actions != null) {
       panel = buildActions(s, actions);
       panelKey = 'actions-${raiseOpen ? 'raise' : 'main'}';
+      tall = raiseOpen;
     } else if (rebuyDeadline > 0 && (me['stack'] as int) == 0) {
       panel = buildRebuy(s);
       panelKey = 'rebuy';
+      tall = true;
     } else {
       panel = buildIdle(s, me);
       panelKey = 'idle';
     }
-    column.add(AnimatedSwitcher(
-      duration: const Duration(milliseconds: 280),
+    Widget switcher = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
+      // Панели прижаты к низу: старая и новая не двигают друг друга.
+      layoutBuilder: (current, previous) => Stack(
+        alignment: Alignment.bottomCenter,
+        children: [...previous, if (current != null) current],
+      ),
       transitionBuilder: (child, animation) => FadeTransition(
         opacity: animation,
         child: SlideTransition(
-          position: Tween<Offset>(begin: const Offset(0, 0.25), end: Offset.zero).animate(animation),
+          position: Tween<Offset>(begin: const Offset(0, 0.15), end: Offset.zero).animate(animation),
           child: child,
         ),
       ),
       child: KeyedSubtree(key: ValueKey<String>(panelKey), child: panel),
-    ));
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: column,
+    );
+    Widget area;
+    if (wide) {
+      // Боком: комбинация слева, кнопки справа - одна строка.
+      area = Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              flex: 2,
+              child: SizedBox(height: panelMinHeight(), child: Align(alignment: Alignment.centerLeft, child: hand)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 5,
+              child: ConstrainedBox(constraints: BoxConstraints(minHeight: panelMinHeight()), child: switcher),
+            ),
+          ],
+        ),
+      );
+    } else {
+      area = Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(height: 24, child: Center(child: hand)),
+            ConstrainedBox(constraints: BoxConstraints(minHeight: panelMinHeight()), child: switcher),
+          ],
+        ),
+      );
+    }
+    // Рейз и докупка выше обычного места: лежат на подложке поверх низа стола.
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: tall ? [d.background.withAlpha(0), d.background.withAlpha(235), d.background.withAlpha(245)] : [d.background.withAlpha(0), d.background.withAlpha(0), d.background.withAlpha(0)],
+          stops: const [0, 0.18, 1],
+        ),
       ),
+      child: area,
     );
   }
 
@@ -2165,7 +2326,7 @@ class _TableScreenState extends State<TableScreen> {
             backgroundColor: const Color(0x33FFFFFF),
           );
         }),
-        const SizedBox(height: 10),
+        SizedBox(height: wideScreen ? 6 : 10),
         Pulse(
           builder: (context, t) => Container(
             decoration: BoxDecoration(
@@ -2175,7 +2336,7 @@ class _TableScreenState extends State<TableScreen> {
             child: AccentButton(
               label: 'Открыть карты',
               icon: Icons.visibility_rounded,
-              height: 58,
+              height: wideScreen ? 46 : 58,
               fontSize: 20,
               onPressed: () {
                 telegramHaptic('medium');
@@ -2241,7 +2402,7 @@ class _TableScreenState extends State<TableScreen> {
               child: SecondaryButton(
                 label: 'Смотреть',
                 icon: Icons.visibility_outlined,
-                height: 54,
+                height: wideScreen ? 46 : 54,
                 fontSize: 16,
                 onPressed: () {
                   telegramHaptic('light');
@@ -2260,7 +2421,7 @@ class _TableScreenState extends State<TableScreen> {
                   ),
                   child: AccentButton(
                     label: startStack > 0 ? 'Докупить ${formatChips(startStack)}' : 'Докупить',
-                    height: 54,
+                    height: wideScreen ? 46 : 54,
                     fontSize: 17,
                     onPressed: () {
                       telegramHaptic('medium');
@@ -2285,6 +2446,8 @@ class _TableScreenState extends State<TableScreen> {
     int minTo = a['minRaiseTo'] as int;
     int maxTo = a['maxRaiseTo'] as int;
     int myStack = maxTo - (a['myBet'] as int);
+    bool wide = wideScreen;
+    double buttonH = wide ? 46 : 58;
 
     List<Widget> column = [];
     if (turnDeadline > 0) {
@@ -2297,7 +2460,7 @@ class _TableScreenState extends State<TableScreen> {
           backgroundColor: const Color(0x33FFFFFF),
         ),
       ));
-      column.add(const SizedBox(height: 10));
+      column.add(SizedBox(height: wide ? 6 : 10));
     }
 
     if (raiseOpen && canRaise && maxTo > minTo) {
@@ -2315,39 +2478,39 @@ class _TableScreenState extends State<TableScreen> {
         sliderValue = maxTo.toDouble();
       }
 
-      column.add(Row(
-        children: [
-          Expanded(
-            child: Slider(
-              value: sliderValue,
-              min: minTo.toDouble(),
-              max: maxTo.toDouble(),
-              onChanged: (double v) {
-                setState(() {
-                  raiseValue = v;
-                });
-              },
-            ),
-          ),
-          SizedBox(
-            width: 80,
-            child: Text(
-              formatChips(value),
-              textAlign: TextAlign.right,
-              style: TextStyle(color: d.text, fontSize: 20, fontWeight: FontWeight.w800),
-            ),
-          ),
-        ],
-      ));
-      column.add(Row(
-        children: [
-          quickButton('Мин', minTo, minTo, maxTo),
-          quickButton('½ банка', halfPot, minTo, maxTo),
-          quickButton('Банк', fullPot, minTo, maxTo),
-          quickButton('Олл-ин', maxTo, minTo, maxTo),
-        ],
-      ));
-      column.add(const SizedBox(height: 10));
+      Widget slider = Slider(
+        value: sliderValue,
+        min: minTo.toDouble(),
+        max: maxTo.toDouble(),
+        onChanged: (double v) {
+          setState(() {
+            raiseValue = v;
+          });
+        },
+      );
+      Widget valueText = SizedBox(
+        width: 80,
+        child: Text(
+          formatChips(value),
+          textAlign: TextAlign.right,
+          style: TextStyle(color: d.text, fontSize: 20, fontWeight: FontWeight.w800),
+        ),
+      );
+      List<Widget> quick = [
+        quickButton('Мин', minTo, minTo, maxTo),
+        quickButton('½ банка', halfPot, minTo, maxTo),
+        quickButton('Банк', fullPot, minTo, maxTo),
+        quickButton('Олл-ин', maxTo, minTo, maxTo),
+      ];
+      if (wide) {
+        // Боком: быстрые суммы и сумма в одной строке, ползунок под ними.
+        column.add(Row(children: [...quick, valueText]));
+        column.add(SizedBox(height: 32, child: slider));
+      } else {
+        column.add(Row(children: [Expanded(child: slider), valueText]));
+        column.add(Row(children: quick));
+        column.add(const SizedBox(height: 10));
+      }
       String label;
       if (value >= maxTo) {
         label = 'Олл-ин ${formatChips(maxTo)}';
@@ -2362,7 +2525,7 @@ class _TableScreenState extends State<TableScreen> {
             width: 100,
             child: SecondaryButton(
               label: 'Назад',
-              height: 56,
+              height: wide ? buttonH : 56,
               fontSize: 17,
               onPressed: () {
                 setState(() {
@@ -2375,7 +2538,7 @@ class _TableScreenState extends State<TableScreen> {
           Expanded(
             child: AccentButton(
               label: label,
-              height: 56,
+              height: wide ? buttonH : 56,
               fontSize: 19,
               onPressed: () {
                 sendRaise(minTo, maxTo);
@@ -2412,7 +2575,7 @@ class _TableScreenState extends State<TableScreen> {
           ),
       ];
       column.add(Container(
-        height: 64,
+        height: wide ? 52 : 64,
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(18),
@@ -2428,7 +2591,7 @@ class _TableScreenState extends State<TableScreen> {
       buttons.add(Expanded(
         child: PokerButton(
           label: 'Пас',
-          height: 58,
+          height: buttonH,
           fontSize: 19,
           background: d.foldButton,
           foreground: d.onFoldButton,
@@ -2453,7 +2616,7 @@ class _TableScreenState extends State<TableScreen> {
     buttons.add(Expanded(
       child: PokerButton(
         label: callLabel,
-        height: 58,
+        height: buttonH,
         fontSize: 19,
         background: d.callButton,
         foreground: d.onCallButton,
@@ -2470,7 +2633,7 @@ class _TableScreenState extends State<TableScreen> {
         buttons.add(Expanded(
           child: AccentButton(
             label: 'Олл-ин',
-            height: 58,
+            height: buttonH,
             fontSize: 19,
             onPressed: () {
               client.sendAction('allin', 0);
@@ -2481,7 +2644,7 @@ class _TableScreenState extends State<TableScreen> {
         buttons.add(Expanded(
           child: AccentButton(
             label: isFirstBet ? 'Ставка' : 'Рейз',
-            height: 58,
+            height: buttonH,
             fontSize: 19,
             onPressed: () {
               setState(() {
@@ -2509,7 +2672,7 @@ class _TableScreenState extends State<TableScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: red, size: 26),
+            Icon(icon, color: red, size: wideScreen ? 20 : 26),
             Text(label, style: const TextStyle(color: red, fontSize: 14, fontWeight: FontWeight.w600, height: 1.1)),
             if (sub.isNotEmpty) Text(sub, style: const TextStyle(color: Color(0xFF8A8A8A), fontSize: 12, height: 1.1)),
           ],
@@ -2557,7 +2720,7 @@ class _TableScreenState extends State<TableScreen> {
       status = 'У вас закончились фишки';
       button = AccentButton(
         label: 'Докупить',
-        height: 50,
+        height: wideScreen ? 42 : 50,
         fontSize: 17,
         onPressed: () {
           send({'type': 'rebuy'});
@@ -2567,7 +2730,7 @@ class _TableScreenState extends State<TableScreen> {
       status = 'Вы отошли — карты не раздаются';
       button = AccentButton(
         label: 'Вернуться',
-        height: 50,
+        height: wideScreen ? 42 : 50,
         fontSize: 17,
         onPressed: () {
           send({'type': 'sitout', 'value': false});
@@ -2603,7 +2766,7 @@ class _TableScreenState extends State<TableScreen> {
       row.add(const SizedBox(width: 10));
       row.add(SizedBox(width: 150, child: button));
     }
-    return SizedBox(height: 58, child: Row(children: row));
+    return SizedBox(height: wideScreen ? 46 : 58, child: Row(children: row));
   }
 }
 
@@ -2619,13 +2782,13 @@ class TablePainter extends CustomPainter {
       return; // «Релиз»: стол - весь экран
     }
     Rect outer = Offset.zero & size;
-    // Тень под столом.
-    canvas.drawOval(
-      outer.shift(const Offset(0, 6)),
-      Paint()
-        ..color = const Color(0x88000000)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
-    );
+    // Тень под столом: несколько полупрозрачных овалов вместо размытия - размытие дорого перерисовывать каждый кадр.
+    for (int i = 3; i >= 1; i--) {
+      canvas.drawOval(
+        outer.shift(const Offset(0, 5)).inflate(i * 2.5),
+        Paint()..color = Color.fromARGB(34, 0, 0, 0),
+      );
+    }
     // Бортик.
     canvas.drawOval(
       outer,

@@ -161,29 +161,53 @@ class Pulse extends StatefulWidget {
 class _PulseState extends State<Pulse> {
   // Пульсация 30 раз в секунду, а не на каждом кадре: каждый кадр на вебе перерисовывает
   // весь экран, а глазу 30 кадров для мягкого свечения хватает.
-  Timer? timer;
-  final Stopwatch clock = Stopwatch()..start();
-
   @override
   void initState() {
     super.initState();
-    timer = Timer.periodic(const Duration(milliseconds: 33), (t) {
-      if (mounted && TickerMode.of(context)) {
-        setState(() {});
-      }
-    });
+    Heartbeat.add(tick);
+  }
+
+  void tick() {
+    if (mounted && TickerMode.of(context)) {
+      setState(() {});
+    }
   }
 
   @override
   void dispose() {
-    timer?.cancel();
+    Heartbeat.remove(tick);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    double phase = (clock.elapsedMilliseconds % widget.periodMs) / widget.periodMs;
+    double phase = (Heartbeat.clock.elapsedMilliseconds % widget.periodMs) / widget.periodMs;
     return RepaintBoundary(child: widget.builder(context, (sin(phase * 2 * pi) + 1) / 2));
+  }
+}
+
+// Общий «пульс» для всего, что тикает (свечение, отсчёты, снег): один таймер на приложение.
+// Все тикающие виджеты обновляются в одном и том же кадре - кадров вдвое меньше, и они ровные.
+class Heartbeat {
+  static final Set<VoidCallback> _listeners = {};
+  static Timer? _timer;
+  static final Stopwatch clock = Stopwatch()..start();
+
+  static void add(VoidCallback listener) {
+    _listeners.add(listener);
+    _timer ??= Timer.periodic(const Duration(milliseconds: 33), (t) {
+      for (VoidCallback l in List<VoidCallback>.of(_listeners)) {
+        l();
+      }
+    });
+  }
+
+  static void remove(VoidCallback listener) {
+    _listeners.remove(listener);
+    if (_listeners.isEmpty) {
+      _timer?.cancel();
+      _timer = null;
+    }
   }
 }
 
@@ -198,23 +222,23 @@ class EveryFrame extends StatefulWidget {
 }
 
 class _EveryFrameState extends State<EveryFrame> {
-  // Отсчёты (ход, вскрытие, докупка) обновляются 20 раз в секунду - полоска движется плавно,
+  // Отсчёты (ход, вскрытие, докупка) обновляются вместе с общим пульсом - полоска движется плавно,
   // а стол не перерисовывается на каждом кадре.
-  Timer? timer;
-
   @override
   void initState() {
     super.initState();
-    timer = Timer.periodic(const Duration(milliseconds: 50), (t) {
-      if (mounted && TickerMode.of(context)) {
-        setState(() {});
-      }
-    });
+    Heartbeat.add(tick);
+  }
+
+  void tick() {
+    if (mounted && TickerMode.of(context)) {
+      setState(() {});
+    }
   }
 
   @override
   void dispose() {
-    timer?.cancel();
+    Heartbeat.remove(tick);
     super.dispose();
   }
 

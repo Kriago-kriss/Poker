@@ -1,6 +1,10 @@
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter/material.dart';
+
+import 'motion.dart' show Heartbeat;
 
 // Новогоднее оформление: падающий снег, гирлянда и снежинки.
 
@@ -14,13 +18,29 @@ class Snowfall extends StatefulWidget {
   State<Snowfall> createState() => _SnowfallState();
 }
 
-class _SnowfallState extends State<Snowfall> with SingleTickerProviderStateMixin {
+class _SnowfallState extends State<Snowfall> {
   // Полный цикл 60 секунд: снежинки падают с разной скоростью и не выглядят повторяющимися.
-  late final AnimationController controller = AnimationController(vsync: this, duration: const Duration(seconds: 60))..repeat();
+  // Снег медленный: двигается вместе с общим пульсом (30 раз в секунду), а не на каждом кадре.
+  final ValueNotifier<double> controller = ValueNotifier<double>(0);
   late final List<_Flake> flakes = _makeFlakes(widget.count);
 
   @override
+  void initState() {
+    super.initState();
+    Heartbeat.add(tick);
+  }
+
+  void tick() {
+    // Скрытая вкладка или закрытый экран снег не двигают.
+    if (!mounted || !TickerMode.of(context)) {
+      return;
+    }
+    controller.value = (Heartbeat.clock.elapsedMilliseconds % 60000) / 60000.0;
+  }
+
+  @override
   void dispose() {
+    Heartbeat.remove(tick);
     controller.dispose();
     super.dispose();
   }
@@ -66,7 +86,7 @@ List<_Flake> _makeFlakes(int count) {
 }
 
 class _SnowPainter extends CustomPainter {
-  final Animation<double> time;
+  final ValueListenable<double> time;
   final List<_Flake> flakes;
 
   _SnowPainter(this.time, this.flakes) : super(repaint: time);
@@ -98,13 +118,14 @@ void paintGarland(Canvas canvas, Rect oval, {int bulbs = 40, double size = 3}) {
   Offset c = oval.center;
   double rx = oval.width / 2;
   double ry = oval.height / 2;
-  Paint glow = Paint()
-    ..color = const Color(0x66FFC861)
-    ..maskFilter = MaskFilter.blur(BlurStyle.normal, size * 1.8);
+  // Свечение - мягкий градиент, а не размытие: так гирлянда почти ничего не стоит при перерисовке.
   for (int i = 0; i < bulbs; i++) {
     double a = 2 * pi * i / bulbs - pi / 2;
     Offset p = c + Offset(cos(a) * rx, sin(a) * ry);
-    canvas.drawCircle(p, size * 2.4, glow);
+    Paint glow = Paint()
+      ..shader = RadialGradient(colors: const [Color(0x77FFC861), Color(0x00FFC861)])
+          .createShader(Rect.fromCircle(center: p, radius: size * 3.6));
+    canvas.drawCircle(p, size * 3.6, glow);
     canvas.drawCircle(p, size, Paint()..color = i.isEven ? const Color(0xFFFFE6A8) : const Color(0xFFFFCF6E));
     canvas.drawCircle(p, size * 0.45, Paint()..color = const Color(0xFFFFFBEF));
   }

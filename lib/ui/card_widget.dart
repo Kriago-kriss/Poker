@@ -79,12 +79,26 @@ class CardFace extends StatelessWidget {
   Widget build(BuildContext context) {
     String deck = skin ?? DeckSkin.of(context);
     if (imageDeckFrames.containsKey(deck)) {
-      return _framed(context, Image.asset(
+      PlayingCard card = PlayingCard.fromCode(code);
+      _IndexStyle style = _indexStyles[deck] ?? _indexStyles['stairs']!;
+      if (width < 40) {
+        // Совсем мелкая карта (у соперников): картинку не разглядеть - только крупные ранг и масть.
+        return _framed(context, _MiniFace(card: card, width: width, style: style), imageDeckFrames[deck]!);
+      }
+      Widget picture = Image.asset(
         'assets/decks/$deck/$code.webp',
         fit: BoxFit.cover,
         filterQuality: FilterQuality.medium,
         errorBuilder: (context, error, stack) => ColoredBox(color: imageDeckFills[deck]!),
-      ), imageDeckFrames[deck]!);
+      );
+      if (width < 58) {
+        // Средняя карта: уголок картинки мелкий, поверх - чёткий ранг и масть.
+        picture = Stack(
+          fit: StackFit.expand,
+          children: [picture, Positioned(left: 0, top: 0, child: _IndexPlate(card: card, width: width, style: style))],
+        );
+      }
+      return _framed(context, picture, imageDeckFrames[deck]!);
     }
     if (deck == 'neon' || deck == 'imperial') {
       return _framed(context, _StyledFace(code: code, width: width, neon: deck == 'neon'),
@@ -185,6 +199,88 @@ class CardFace extends StatelessWidget {
           ],
         ),
         child: ClipRRect(borderRadius: BorderRadius.circular(radius), child: inner),
+      ),
+    );
+  }
+}
+
+// Как подписывать ранг и масть на мелких картах колод-картинок: в цветах самой колоды.
+class _IndexStyle {
+  final Color plate;
+  final Color black;
+  final Color red;
+
+  const _IndexStyle(this.plate, this.black, this.red);
+}
+
+const Map<String, _IndexStyle> _indexStyles = {
+  'foxmoon': _IndexStyle(Color(0xFFFBF4E2), Color(0xFF1C1A17), Color(0xFFC62828)),
+  'stairs': _IndexStyle(Color(0xFF3A1A0C), Color(0xFFF0C060), Color(0xFFFF6A4D)),
+};
+
+bool _isRedSuit(int suit) => suit == 1 || suit == 2;
+
+// Мелкая карта колоды-картинки: крупно ранг и масть на фоне колоды.
+class _MiniFace extends StatelessWidget {
+  final PlayingCard card;
+  final double width;
+  final _IndexStyle style;
+
+  const _MiniFace({required this.card, required this.width, required this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    Color ink = _isRedSuit(card.suit) ? style.red : style.black;
+    return ColoredBox(
+      color: style.plate,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            rankLabels[card.rank],
+            style: TextStyle(color: ink, fontSize: width * 0.5, fontWeight: FontWeight.w900, height: 1.0),
+          ),
+          Text(
+            suitSymbols[card.suit],
+            style: TextStyle(color: ink, fontSize: width * 0.48, height: 1.0),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// Чёткий уголок с рангом и мастью поверх картинки средней карты.
+class _IndexPlate extends StatelessWidget {
+  final PlayingCard card;
+  final double width;
+  final _IndexStyle style;
+
+  const _IndexPlate({required this.card, required this.width, required this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    Color ink = _isRedSuit(card.suit) ? style.red : style.black;
+    return Container(
+      width: width * 0.4,
+      padding: EdgeInsets.only(top: width * 0.03, bottom: width * 0.04),
+      decoration: BoxDecoration(
+        color: style.plate.withAlpha(240),
+        borderRadius: BorderRadius.only(bottomRight: Radius.circular(width * 0.14)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            rankLabels[card.rank],
+            maxLines: 1,
+            style: TextStyle(color: ink, fontSize: width * 0.3, fontWeight: FontWeight.w900, height: 1.0, letterSpacing: -0.5),
+          ),
+          Text(
+            suitSymbols[card.suit],
+            style: TextStyle(color: ink, fontSize: width * 0.26, height: 1.0),
+          ),
+        ],
       ),
     );
   }

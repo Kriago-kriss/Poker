@@ -61,10 +61,28 @@ class _MainShellState extends State<MainShell> {
     }
   }
 
-  Widget page(int index) {
+  // Готовые вкладки: при переключении пересобираются только две - старая и новая,
+  // остальные остаются теми же виджетами и не перестраиваются.
+  final Map<int, Widget> built = {};
+  final Map<int, bool> builtActive = {};
+
+  Widget tab(int index) {
+    bool active = shellTab.value == index;
+    Widget? ready = built[index];
+    if (ready != null && builtActive[index] == active) {
+      return ready;
+    }
     if (!opened.contains(index)) {
       return const SizedBox.shrink();
     }
+    // Скрытые вкладки не анимируются и не перерисовываются.
+    Widget made = TickerMode(enabled: active, child: RepaintBoundary(child: page(index)));
+    built[index] = made;
+    builtActive[index] = active;
+    return made;
+  }
+
+  Widget page(int index) {
     switch (index) {
       case tabRooms:
         return RoomsScreen(active: shellTab.value == tabRooms);
@@ -89,8 +107,7 @@ class _MainShellState extends State<MainShell> {
       body: IndexedStack(
         index: index,
         children: [
-          // Скрытые вкладки не анимируются и не перерисовываются.
-          for (int i = 0; i < 5; i++) TickerMode(enabled: i == index, child: RepaintBoundary(child: page(i))),
+          for (int i = 0; i < 5; i++) tab(i),
         ],
       ),
       bottomNavigationBar: NavigationBarTheme(

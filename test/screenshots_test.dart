@@ -400,7 +400,7 @@ void main() {
 
     testWidgets('$id table sizes', skip: skipScreens, (WidgetTester tester) async {
       // Вдвоём - карты стола крупные; боком - места сверху и по бокам.
-      for ((String, int, bool) v in [('25_headsup', 2, false), ('29_portrait8', 8, false), ('26_landscape', 4, true), ('27_landscape_hu', 2, true), ('28_landscape8', 8, true)]) {
+      for ((String, int, bool) v in [('25_headsup', 2, false), ('29_portrait8', 8, false), ('30_portrait5', 5, false), ('26_landscape', 4, true), ('27_landscape_hu', 2, true), ('28_landscape8', 8, true)]) {
         if (v.$3) {
           await setLandscape(tester);
         } else {
@@ -417,6 +417,33 @@ void main() {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
         await shot(tester, '${id}_${v.$1}');
       }
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('$id showdown at full table', skip: skipScreens, (WidgetTester tester) async {
+      // Вскрытие за полным столом: открытые карты соперников крупнее рубашек и читаются.
+      await setPhone(tester);
+      PokerTable t = tableWith(8);
+      for (int step = 0; step < 200 && t.isBetting; step++) {
+        Player p = t.playerAtSeat(t.turnSeat)!;
+        t.handleAction(p.id, p.bet < t.currentBet ? 'call' : 'check', 0);
+      }
+      Map<String, dynamic> s = t.stateFor('me', true, 'Стол друзей', 0);
+      s['skin'] = id == 'neon' ? 'foxmoon' : 'stairs';
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(app(design, preview(s)));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await shot(tester, '${id}_31_showdown8');
+      // Боком, мой ход и открыт рейз.
+      await setLandscape(tester);
+      PokerTable f = tableOnFlop();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(app(design, preview(f.stateFor('me', true, 'Стол друзей', 21000))));
+      await shot(tester, '${id}_32_landscape_turn');
+      await tester.tap(find.text('Рейз'));
+      await shot(tester, '${id}_33_landscape_raise');
       await tester.pumpWidget(const SizedBox());
     });
 

@@ -59,7 +59,8 @@ class _DecksScreenState extends State<DecksScreen> {
   }
 
   void onAccount() {
-    if (mounted) {
+    // Скрытая вкладка не перестраивается: обновится сама, когда её откроют.
+    if (mounted && TickerMode.of(context)) {
       setState(() {});
     }
   }

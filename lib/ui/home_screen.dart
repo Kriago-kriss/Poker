@@ -57,7 +57,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void onAccount() {
-    if (mounted) {
+    // Скрытая вкладка не перестраивается: обновится сама, когда её откроют.
+    if (mounted && TickerMode.of(context)) {
       setState(() {});
     }
   }
