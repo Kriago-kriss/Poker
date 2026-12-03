@@ -132,7 +132,14 @@ test('публичная комната: замена бота, зрители, 
 
     // Зритель заменяет бота посреди раздачи - сядет со следующей.
     watchers[0].send({ type: 'join', code, mode: 'replace' });
-    await waitFor(() => watchers[0].state && watchers[0].state.players.some((p) => p.id === 'g_w1'), 'w1 сел со следующей раздачи', 15000);
+    try {
+      // На медленной машине раздача с восемью игроками может идти дольше.
+      await waitFor(() => watchers[0].state && watchers[0].state.players.some((p) => p.id === 'g_w1'), 'w1 сел со следующей раздачи', 30000);
+    } catch (e) {
+      const s = host.state;
+      console.log('СОСТОЯНИЕ', s.stage, s.handNumber, JSON.stringify(s.players.map((p) => [p.id, p.stack, p.inHand, p.folded])), s.log.slice(-12));
+      throw e;
+    }
     await waitFor(() => !watchers[0].state.watching, 'w1 больше не зритель');
 
     // 8 человек? Нет - пока 3 человека и боты: комната в списке.

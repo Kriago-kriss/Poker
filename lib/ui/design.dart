@@ -291,8 +291,9 @@ const PokerDesign newYearDesign = PokerDesign(
 
 // Тёмный ореол для значков и надписей поверх новогодних веток.
 const List<Shadow> festiveShadows = [
-  Shadow(color: Color(0xE6000000), blurRadius: 3),
-  Shadow(color: Color(0xCC000000), blurRadius: 10),
+  Shadow(color: Color(0xFF000000), blurRadius: 2),
+  Shadow(color: Color(0xF2000000), blurRadius: 6),
+  Shadow(color: Color(0xCC000000), blurRadius: 14),
 ];
 
 const List<PokerDesign> allDesigns = [neonDesign, classicDesign, releaseDesign, newYearDesign];
