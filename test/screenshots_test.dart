@@ -352,7 +352,7 @@ void main() {
       await setPhone(tester);
       await tester.pumpWidget(app(design, const DeckDetailScreen(deckId: 'neon')));
       await shot(tester, '${id}_18_deck_neon');
-      await tester.pumpWidget(app(design, const CardViewer(skin: 'foxmoon', codes: ['Ah', 'Kd', 'Qs'], start: 'Ah')));
+      await tester.pumpWidget(app(design, CardViewer(skin: id == 'release' ? 'stairs' : 'foxmoon', codes: const ['Ah', 'Kd', 'Qs'], start: 'Ah')));
       await shot(tester, '${id}_19_card_viewer');
       await tester.pumpWidget(const SizedBox());
     });
@@ -361,7 +361,7 @@ void main() {
       await setPhone(tester);
       PokerTable t = tableOnFlop();
       Map<String, dynamic> s = t.stateFor('me', true, 'Стол друзей', 21000);
-      s['skin'] = id == 'neon' ? 'neon' : (id == 'classic' ? 'imperial' : 'foxmoon');
+      s['skin'] = id == 'neon' ? 'neon' : (id == 'classic' ? 'imperial' : (id == 'release' ? 'stairs' : 'foxmoon'));
       await tester.pumpWidget(app(design, preview(s)));
       await shot(tester, '${id}_20_table_skin');
       // Зритель (новый экран: иначе стол оставил бы прежнее состояние).

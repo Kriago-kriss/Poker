@@ -6,6 +6,7 @@ export const DECKS = [
   { id: 'foxmoon', name: 'Лисья луна' },
   { id: 'neon', name: 'Неоновая ночь' },
   { id: 'imperial', name: 'Имперское золото' },
+  { id: 'stairs', name: 'Бесконечная лестница' },
 ];
 
 export const RANKS = '23456789TJQKA';

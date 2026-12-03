@@ -41,6 +41,17 @@ const Map<String, String> deckNames = {
   'foxmoon': 'Лисья луна',
   'neon': 'Неоновая ночь',
   'imperial': 'Имперское золото',
+  'stairs': 'Бесконечная лестница',
+};
+
+// Колоды-картинки: каждая карта и рубашка - отдельный файл в assets/decks/<колода>/.
+const Map<String, Color> imageDeckFrames = {
+  'foxmoon': Color(0xFFD8B25A),
+  'stairs': Color(0xFFE0A84A),
+};
+const Map<String, Color> imageDeckFills = {
+  'foxmoon': Color(0xFF0F3B2A),
+  'stairs': Color(0xFF3A1A0C),
 };
 
 // Неоновые масти: пики фиолетовые, червы розовые, бубны голубые, трефы салатовые.
@@ -67,13 +78,13 @@ class CardFace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     String deck = skin ?? DeckSkin.of(context);
-    if (deck == 'foxmoon') {
+    if (imageDeckFrames.containsKey(deck)) {
       return _framed(context, Image.asset(
-        'assets/decks/foxmoon/$code.webp',
+        'assets/decks/$deck/$code.webp',
         fit: BoxFit.cover,
         filterQuality: FilterQuality.medium,
-        errorBuilder: (context, error, stack) => const ColoredBox(color: Color(0xFF0F3B2A)),
-      ), const Color(0xFFD8B25A));
+        errorBuilder: (context, error, stack) => ColoredBox(color: imageDeckFills[deck]!),
+      ), imageDeckFrames[deck]!);
     }
     if (deck == 'neon' || deck == 'imperial') {
       return _framed(context, _StyledFace(code: code, width: width, neon: deck == 'neon'),
@@ -469,16 +480,16 @@ class CardBack extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(width * 0.1),
           border: Border.all(
-            color: deck == 'neon' ? const Color(0xFFFF4DA6) : const Color(0xFFD8B25A),
+            color: deck == 'neon' ? const Color(0xFFFF4DA6) : (imageDeckFrames[deck] ?? const Color(0xFFD8B25A)),
             width: max(0.8, width * 0.02),
           ),
           boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 3, offset: Offset(1, 2))],
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(width * 0.1),
-          child: deck == 'foxmoon'
-              ? Image.asset('assets/decks/foxmoon/back.webp', fit: BoxFit.cover, filterQuality: FilterQuality.medium,
-                  errorBuilder: (context, error, stack) => const ColoredBox(color: Color(0xFF0F3B2A)))
+          child: imageDeckFrames.containsKey(deck)
+              ? Image.asset('assets/decks/$deck/back.webp', fit: BoxFit.cover, filterQuality: FilterQuality.medium,
+                  errorBuilder: (context, error, stack) => ColoredBox(color: imageDeckFills[deck]!))
               : CustomPaint(painter: _SkinBackPainter(deck)),
         ),
       );
