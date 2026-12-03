@@ -150,9 +150,7 @@ class _BankScreenState extends State<BankScreen> {
     PokerDesign d = designOf(context);
     AccountInfo? a = currentAccount.value;
     List<Widget> items = [
-      Text('Банк', style: TextStyle(color: d.text, fontSize: 30, fontWeight: FontWeight.w900)),
-      const SizedBox(height: 4),
-      Text('1 \$ = 1000 фишек. Доллары нужны для кейсов в магазине.', style: TextStyle(color: d.textMuted, fontSize: 14)),
+      const TabTitle(title: 'Банк', subtitle: '1 \$ = 1000 фишек. Доллары нужны для кейсов в магазине.'),
       const SizedBox(height: 14),
     ];
     if (a == null) {

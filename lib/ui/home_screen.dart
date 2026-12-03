@@ -537,7 +537,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 right: 6,
                 child: IconButton(
                   onPressed: openSettings,
-                  icon: Icon(Icons.settings_outlined, color: d.text, size: 28),
+                  icon: Icon(Icons.settings_outlined, color: d.text, size: 28, shadows: d.festive ? festiveShadows : null),
                   tooltip: 'Настройки',
                 ),
               ),

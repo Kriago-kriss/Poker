@@ -81,27 +81,25 @@ class _ShopScreenState extends State<ShopScreen> {
     PokerDesign d = designOf(context);
     AccountInfo? a = currentAccount.value;
     List<Widget> items = [
-      Row(
-        children: [
-          Expanded(child: Text('Магазин', style: TextStyle(color: d.text, fontSize: 30, fontWeight: FontWeight.w900))),
-          GestureDetector(
-            onTap: () => shellTab.value = tabBank,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              decoration: BoxDecoration(color: const Color(0x337CE38B), borderRadius: BorderRadius.circular(14)),
-              child: Row(
-                children: [
-                  const Icon(Icons.attach_money_rounded, color: Color(0xFF7CE38B), size: 20),
-                  Text(a == null ? '—' : formatUsd(a.usd).replaceFirst('\$', ''),
-                      style: const TextStyle(color: Color(0xFF7CE38B), fontSize: 17, fontWeight: FontWeight.w900)),
-                ],
-              ),
+      TabTitle(
+        title: 'Магазин',
+        subtitle: 'Кейсы с карточками колод, рамками, приписками и аватарками.',
+        trailing: GestureDetector(
+          onTap: () => shellTab.value = tabBank,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(color: const Color(0x337CE38B), borderRadius: BorderRadius.circular(14)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.attach_money_rounded, color: Color(0xFF7CE38B), size: 20),
+                Text(a == null ? '—' : formatUsd(a.usd).replaceFirst('\$', ''),
+                    style: const TextStyle(color: Color(0xFF7CE38B), fontSize: 17, fontWeight: FontWeight.w900)),
+              ],
             ),
           ),
-        ],
+        ),
       ),
-      const SizedBox(height: 4),
-      Text('Кейсы с карточками колод, рамками, приписками и аватарками.', style: TextStyle(color: d.textMuted, fontSize: 14)),
       const SizedBox(height: 16),
     ];
     if (loading && cases.isEmpty) {

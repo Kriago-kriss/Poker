@@ -194,12 +194,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
   Widget build(BuildContext context) {
     PokerDesign d = designOf(context);
     List<Widget> items = [
-      Text('Комнаты', style: TextStyle(color: d.text, fontSize: 30, fontWeight: FontWeight.w900)),
-      const SizedBox(height: 4),
-      Text(
-        'Публичные столы — заходите к кому угодно. Частные столы по коду здесь не видны.',
-        style: TextStyle(color: d.textMuted, fontSize: 14),
-      ),
+      const TabTitle(title: 'Комнаты', subtitle: 'Публичные столы — заходите к кому угодно. Частные столы по коду здесь не видны.'),
       const SizedBox(height: 14),
       AccentButton(label: 'Создать публичную комнату', icon: Icons.add_rounded, height: 52, fontSize: 17, onPressed: create),
       const SizedBox(height: 16),

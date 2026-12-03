@@ -289,6 +289,12 @@ const PokerDesign newYearDesign = PokerDesign(
   secret: true,
 );
 
+// Тёмный ореол для значков и надписей поверх новогодних веток.
+const List<Shadow> festiveShadows = [
+  Shadow(color: Color(0xE6000000), blurRadius: 3),
+  Shadow(color: Color(0xCC000000), blurRadius: 10),
+];
+
 const List<PokerDesign> allDesigns = [neonDesign, classicDesign, releaseDesign, newYearDesign];
 
 // Дизайны, которые игрок может выбрать: обычные и открытые ему секретные.
@@ -345,12 +351,16 @@ ThemeData buildTheme(PokerDesign d) {
       centerTitle: true,
       elevation: 0,
       scrolledUnderElevation: 0,
+      // «Новый год»: кнопки и заголовок лежат на ветках со снегом - даём им тёмный ореол.
+      iconTheme: IconThemeData(color: d.text, shadows: d.festive ? festiveShadows : null),
+      actionsIconTheme: IconThemeData(color: d.text, shadows: d.festive ? festiveShadows : null),
       titleTextStyle: TextStyle(
         color: d.text,
         fontSize: 21,
         fontWeight: FontWeight.w800,
         fontFamily: d.fontFamily,
         fontFamilyFallback: d.fontFallback,
+        shadows: d.festive ? festiveShadows : null,
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(

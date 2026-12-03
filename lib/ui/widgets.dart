@@ -93,6 +93,48 @@ class ScreenBackground extends StatelessWidget {
   }
 }
 
+// Заголовок вкладки (Комнаты, Магазин, Банк, Колоды). В «Новом годе» - по центру,
+// под ёлочными ветками, с золотым разделителем.
+class TabTitle extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
+
+  const TabTitle({super.key, required this.title, required this.subtitle, this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    PokerDesign d = designOf(context);
+    if (!d.festive) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(title, style: TextStyle(color: d.text, fontSize: 30, fontWeight: FontWeight.w900))),
+              if (trailing != null) trailing!,
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(subtitle, style: TextStyle(color: d.textMuted, fontSize: 14)),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        const SizedBox(height: 60),
+        Text(title, textAlign: TextAlign.center, style: TextStyle(color: d.text, fontSize: 32, fontWeight: FontWeight.w600, shadows: festiveShadows)),
+        const SizedBox(height: 6),
+        const SpadeDivider(width: 200),
+        const SizedBox(height: 8),
+        Text(subtitle, textAlign: TextAlign.center, style: TextStyle(color: d.textMuted, fontSize: 14)),
+        if (trailing != null) ...[const SizedBox(height: 10), trailing!],
+      ],
+    );
+  }
+}
+
 // Кнопка с любыми цветами. Остальные кнопки построены на ней.
 // При нажатии кнопка чуть «утапливается».
 class PokerButton extends StatefulWidget {
@@ -297,7 +339,8 @@ class Panel extends StatelessWidget {
   Widget build(BuildContext context) {
     PokerDesign d = designOf(context);
     BoxDecoration decoration = BoxDecoration(
-      color: d.goldFrame ? const Color(0x55000000) : d.surface,
+      // «Новый год»: плотный бархат, чтобы ветки за плашкой не просвечивали.
+      color: d.festive ? d.surface.withAlpha(240) : (d.goldFrame ? const Color(0x55000000) : d.surface),
       borderRadius: BorderRadius.circular(20),
       border: Border.all(color: d.surfaceBorder, width: 1),
     );

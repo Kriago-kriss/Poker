@@ -174,12 +174,10 @@ class _DecksScreenState extends State<DecksScreen> {
     PokerDesign d = designOf(context);
     AccountInfo? a = currentAccount.value;
     List<Widget> items = [
-      Text('Колоды', style: TextStyle(color: d.text, fontSize: 30, fontWeight: FontWeight.w900)),
-      const SizedBox(height: 4),
-      Text(
-        'Выбейте в кейсах все 52 карты колоды, нажмите «Собрать», потом «Использовать». '
-        'За столом играют колодой победителя последней раздачи.',
-        style: TextStyle(color: d.textMuted, fontSize: 14),
+      const TabTitle(
+        title: 'Колоды',
+        subtitle: 'Выбейте в кейсах все 52 карты колоды, нажмите «Собрать», потом «Использовать». '
+            'За столом играют колодой победителя последней раздачи.',
       ),
       const SizedBox(height: 16),
     ];
