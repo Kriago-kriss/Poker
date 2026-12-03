@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <base href="/">
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="description" content="Покер с друзьями в Telegram">
+  <link rel="icon" type="image/png" href="favicon.png"/>
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <title>Покер с друзьями</title>
+
+  <!-- Связь с Telegram (имя игрока, кнопка «Назад», вибрация, «Переслать»). -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+
+  <!-- Плавность на телефонах с очень плотным экраном: игра рисует кадр не плотнее 2.5 точки на пиксель.
+       Разница на глаз почти не видна, а точек в кадре на треть-половину меньше - кадры успевают. -->
+  <script>
+    (function () {
+      var real = window.devicePixelRatio || 1;
+      if (real > 2.5) {
+        try {
+          Object.defineProperty(window, 'devicePixelRatio', { get: function () { return 2.5; }, configurable: true });
+        } catch (e) {}
+      }
+    })();
+  </script>
+
+  <style>
+    html, body { margin: 0; height: 100%; background: #17171A; overflow: hidden; }
+    #loading {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 14px;
+      font-family: -apple-system, Roboto, "Segoe UI", sans-serif; color: #fff;
+      transition: opacity .3s;
+    }
+    #loading .spade { font-size: 64px; color: #D4F75A; animation: pulse 1.2s ease-in-out infinite; }
+    #loading .title { font-size: 22px; font-weight: 800; }
+    #loading .hint { font-size: 14px; color: #A1A1A8; max-width: 260px; text-align: center; }
+    body.classic { background: #0E271B; }
+    body.newyear { background: #031F15; }
+    body.release { background: #4A6B91; }
+    body.release #loading .spade { color: #FFFFFF; }
+    body.newyear #loading { color: #F6E7C4; font-family: Georgia, "Times New Roman", serif; }
+    body.newyear #loading .spade { color: #D9B46A; }
+    body.classic #loading { color: #F3E6C8; font-family: Georgia, "Times New Roman", serif; }
+    body.classic #loading .spade { color: #D4AF6A; }
+    @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.88); opacity: .6; } }
+  </style>
+</head>
+<body>
+  <div id="loading">
+    <div class="spade">♠</div>
+    <div class="title">Покер с друзьями</div>
+    <div class="hint">Загружаем стол… Первый запуск может занять до минуты.</div>
+  </div>
+
+  <script>
+    // Цвета под выбранный дизайн ещё до загрузки игры.
+    (function () {
+      var design = '';
+      try { design = localStorage.getItem('poker_design') || ''; } catch (e) {}
+      var classic = design === 'classic';
+      var color = classic ? '#0E271B' : design === 'newyear' ? '#031F15' : design === 'release' ? '#4A6B91' : '#17171A';
+      if (classic) { document.body.classList.add('classic'); }
+      if (design === 'newyear' || design === 'release') { document.body.classList.add(design); }
+      var app = window.Telegram && window.Telegram.WebApp;
+      if (app && app.initData) {
+        try {
+          app.ready();
+          app.expand();
+          if (app.isVersionAtLeast('6.1')) {
+            app.setHeaderColor(color);
+            app.setBackgroundColor(color);
+          }
+        } catch (e) {}
+      }
+    })();
+    // Фото из галереи для аватарки: выбор файла, обрезка в квадрат и уменьшение до size×size.
+    // Возвращает data:image/jpeg;base64,... или null, если ничего не выбрали.
+    window.pokerPickImage = function (size, format) {
+      return new Promise(function (resolve) {
+        var input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/*';
+        input.style.display = 'none';
+        document.body.appendChild(input);
+        var done = false;
+        function finish(value) {
+          if (!done) { done = true; resolve(value); }
+          if (input.parentNode) { input.parentNode.removeChild(input); }
+        }
+        input.addEventListener('cancel', function () { finish(null); });
+        input.addEventListener('change', function () {
+          var file = input.files && input.files[0];
+          if (!file) { finish(null); return; }
+          var url = URL.createObjectURL(file);
+          var img = new Image();
+          img.onload = function () {
+            var w = img.naturalWidth, h = img.naturalHeight, s = Math.min(w, h);
+            var canvas = document.createElement('canvas');
+            canvas.width = size; canvas.height = size;
+            var ctx = canvas.getContext('2d');
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, (w - s) / 2, (h - s) / 2, s, s, 0, 0, size, size);
+            URL.revokeObjectURL(url);
+            // PNG - для рамок с прозрачной серединой, иначе JPEG.
+            finish(format === 'png' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.86));
+          };
+          img.onerror = function () { URL.revokeObjectURL(url); finish('error'); };
+          img.src = url;
+        });
+        input.click();
+      });
+    };
+    // Игра нарисовала первый кадр - убираем заставку.
+    window.addEventListener('flutter-first-frame', function () {
+      var el = document.getElementById('loading');
+      if (el) {
+        el.style.opacity = '0';
+        setTimeout(function () { el.remove(); }, 300);
+      }
+    });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
