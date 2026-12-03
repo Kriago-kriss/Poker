@@ -5,6 +5,7 @@ import '../platform/bridge.dart';
 import '../storage.dart';
 import 'admin_screen.dart';
 import 'design.dart';
+import 'festive.dart';
 import 'widgets.dart';
 
 // Настройки: выбор дизайна (меняется сразу, даже во время игры) и промокоды.
@@ -300,7 +301,7 @@ class DesignPreview extends StatelessWidget {
           child: Column(
             children: [
               if (design.festive)
-                Icon(Icons.ac_unit_rounded, color: design.accent2, size: 24)
+                const FestiveImage('spade_holly', width: 86)
               else
                 Text('♠', style: TextStyle(color: design.goldFrame ? design.accent2 : design.accent, fontSize: 22)),
               FittedBox(fit: BoxFit.scaleDown, child: Text(design.title, style: titleStyle, maxLines: 1, softWrap: false)),

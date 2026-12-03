@@ -996,14 +996,15 @@ class _SecretDesignTile extends StatelessWidget {
               ),
               child: Stack(alignment: Alignment.center, children: [
                 Container(width: 34, height: 22, decoration: BoxDecoration(color: design.felt, borderRadius: BorderRadius.circular(12), border: Border.all(color: design.rimInner, width: 3))),
-                Positioned(top: 4, child: Icon(Icons.ac_unit_rounded, size: 14, color: design.accent2)),
+                Positioned(top: 2, child: Icon(Icons.park_rounded, size: 15, color: design.accent2)),
               ]),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('«${design.title}»', style: TextStyle(color: d.text, fontSize: 17, fontWeight: FontWeight.w800)),
-                Text('Снег, гирлянда у стола, рубашки со снежинкой. Игрок увидит его в настройках только после промокода.',
+                Text('Зелёный бархат с золотом, ёлочные ветки и шары, гирлянда у стола, рубашки с лисами. '
+                    'Игрок увидит его в настройках только после промокода.',
                     style: TextStyle(color: d.textMuted, fontSize: 13)),
               ]),
             ),

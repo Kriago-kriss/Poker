@@ -6,6 +6,7 @@ import '../storage.dart';
 import 'card_widget.dart';
 import 'create_table_screen.dart';
 import 'design.dart';
+import 'festive.dart';
 import 'join_screen.dart';
 import 'motion.dart';
 import 'news_screen.dart';
@@ -395,6 +396,60 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // «Новый год»: пика в остролисте, золотые надписи и праздничная картинка с картами.
+  List<Widget> buildFestiveHero(PokerDesign d) {
+    Widget gold(String text, double size, {bool italic = false}) {
+      return ShaderMask(
+        blendMode: BlendMode.srcIn,
+        shaderCallback: (Rect r) => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFFFF2CC), Color(0xFFEAC67E), Color(0xFFB8893E)],
+        ).createShader(r),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: size,
+            fontWeight: FontWeight.w600,
+            fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+            height: 1.15,
+            color: Colors.white,
+          ),
+        ),
+      );
+    }
+
+    return [
+      const Center(child: FestiveImage('spade_holly', width: 236)),
+      const SizedBox(height: 2),
+      gold('Свой стол', 50),
+      const SizedBox(height: 10),
+      const Center(child: SpadeDivider(width: 230)),
+      const SizedBox(height: 10),
+      gold('С Новым годом!', 30, italic: true),
+      const SizedBox(height: 4),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const FestiveImage('laurel_l', width: 28),
+          const SizedBox(width: 8),
+          gold(festiveYears(DateTime.now()), 24),
+          const SizedBox(width: 8),
+          const FestiveImage('laurel_r', width: 28),
+        ],
+      ),
+      // Картинка во всю ширину экрана: края сами растворяются в фоне.
+      LayoutBuilder(builder: (context, constraints) {
+        double w = constraints.maxWidth + 44;
+        return SizedBox(
+          height: w * 948 / 952,
+          child: OverflowBox(minWidth: w, maxWidth: w, child: FestiveImage('scene', width: w)),
+        );
+      }),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     PokerDesign d = designOf(context);
@@ -436,26 +491,30 @@ class _HomeScreenState extends State<HomeScreen> {
                         Appear(delayMs: 80, child: BonusCard(account: currentAccount.value!, compact: true, autoClaim: true)),
                         const SizedBox(height: 18),
                       ],
-                      Text(
-                        '♠',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 54, color: d.goldFrame ? d.accent2 : d.accent, height: 1.0),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Свой стол',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 48,
-                          fontWeight: d.goldFrame ? FontWeight.w600 : FontWeight.w900,
-                          color: d.text,
-                          height: 1.1,
+                      if (d.festive)
+                        ...buildFestiveHero(d)
+                      else ...[
+                        Text(
+                          '♠',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 54, color: d.goldFrame ? d.accent2 : d.accent, height: 1.0),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      Center(child: underline),
-                      const SizedBox(height: 18),
-                      DeckSkin(skin: currentAccount.value?.deck ?? 'classic', child: const HeroCards()),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Свой стол',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 48,
+                            fontWeight: d.goldFrame ? FontWeight.w600 : FontWeight.w900,
+                            color: d.text,
+                            height: 1.1,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Center(child: underline),
+                        const SizedBox(height: 18),
+                        DeckSkin(skin: currentAccount.value?.deck ?? 'classic', child: const HeroCards()),
+                      ],
                       const SizedBox(height: 22),
                       buildWhoAmI(d),
                       SizedBox(height: telegram.inTelegram ? 0 : 14),

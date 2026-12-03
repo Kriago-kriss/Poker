@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import 'package:poker_engine/cards.dart';
 import 'design.dart';
-import 'festive.dart';
 
 // Открытая карта, нарисованная без картинок: ранг и масть.
 // Цвета и шрифт берутся из выбранного дизайна.
@@ -412,9 +411,8 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
 class _BackPatternPainter extends CustomPainter {
   final Color line;
   final bool lattice;
-  final bool snowflake; // «Новый год»: снежинка посередине
 
-  _BackPatternPainter(this.line, this.lattice, {this.snowflake = false});
+  _BackPatternPainter(this.line, this.lattice);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -442,27 +440,11 @@ class _BackPatternPainter extends CustomPainter {
       }
       canvas.restore();
     }
-    if (snowflake) {
-      Paint flake = Paint()
-        ..color = line
-        ..strokeWidth = max(0.8, size.width * 0.04)
-        ..strokeCap = StrokeCap.round;
-      paintSnowflake(canvas, size.center(Offset.zero), size.width * 0.27, flake);
-      // Маленькие снежинки по углам.
-      Paint small = Paint()
-        ..color = line.withAlpha(150)
-        ..strokeWidth = max(0.5, size.width * 0.022)
-        ..strokeCap = StrokeCap.round;
-      double r = size.width * 0.07;
-      for (Offset o in [Offset(inset * 2.1, inset * 2.1), Offset(size.width - inset * 2.1, size.height - inset * 2.1)]) {
-        paintSnowflake(canvas, o, r, small);
-      }
-    }
   }
 
   @override
   bool shouldRepaint(covariant _BackPatternPainter oldDelegate) {
-    return oldDelegate.line != line || oldDelegate.lattice != lattice || oldDelegate.snowflake != snowflake;
+    return oldDelegate.line != line || oldDelegate.lattice != lattice;
   }
 }
 
@@ -477,6 +459,9 @@ class CardBack extends StatelessWidget {
   Widget build(BuildContext context) {
     PokerDesign d = designOf(context);
     String deck = skin ?? DeckSkin.of(context);
+    if (deck == 'classic' && d.festive) {
+      deck = 'foxmoon'; // «Новый год»: зелёные рубашки с золотыми лисами и луной
+    }
     if (deck != 'classic' && deckNames.containsKey(deck)) {
       return Container(
         width: width,
@@ -510,7 +495,7 @@ class CardBack extends StatelessWidget {
         ],
       ),
       child: CustomPaint(
-        painter: _BackPatternPainter(d.cardBackLine, d.goldFrame, snowflake: d.festive),
+        painter: _BackPatternPainter(d.cardBackLine, d.goldFrame),
       ),
     );
   }

@@ -17,20 +17,35 @@ class ScreenBackground extends StatelessWidget {
   Widget build(BuildContext context) {
     PokerDesign d = designOf(context);
     if (d.festive) {
-      // «Новый год»: ночное небо и снег поверх всего экрана.
+      // «Новый год»: тёмно-зелёный бархат, ёлочные ветки с шарами по углам (под содержимым),
+      // редкий снег и золотая рамка.
       return Container(
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [const Color(0xFF17396A), d.background, const Color(0xFF071427)],
-            stops: const [0, 0.55, 1],
+          gradient: RadialGradient(
+            center: const Alignment(0, -0.35),
+            radius: 1.25,
+            colors: [const Color(0xFF0B3826), d.background],
           ),
         ),
         child: Stack(
           children: [
+            const Positioned(top: 4, left: 4, child: FestiveImage('corner_tl', width: 150)),
+            const Positioned(top: 4, right: 4, child: FestiveImage('corner_tr', width: 134)),
+            const Positioned(bottom: 4, left: 4, child: FestiveImage('bottom_l', width: 150)),
+            const Positioned(bottom: 4, right: 4, child: FestiveImage('bottom_r', width: 148)),
             Positioned.fill(child: child),
-            const Positioned.fill(child: Snowfall()),
+            const Positioned.fill(child: Snowfall(count: 18)),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  margin: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xCCD4AF6A), width: 1.4),
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       );
@@ -286,29 +301,6 @@ class Panel extends StatelessWidget {
       borderRadius: BorderRadius.circular(20),
       border: Border.all(color: d.surfaceBorder, width: 1),
     );
-    if (d.festive && padding.top >= 8) {
-      // «Новый год»: на плашке лежит снег.
-      return Container(
-        decoration: decoration,
-        child: Stack(
-          children: [
-            Padding(padding: padding, child: child),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: min(10, padding.top),
-              child: const IgnorePointer(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(19)),
-                  child: CustomPaint(painter: SnowCapPainter()),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
     return Container(padding: padding, decoration: decoration, child: child);
   }
 }

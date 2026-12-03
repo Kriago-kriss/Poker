@@ -2290,7 +2290,7 @@ class _TableScreenState extends State<TableScreen> {
           fontSize: 19,
           background: d.foldButton,
           foreground: d.onFoldButton,
-          borderColor: d.goldFrame ? null : d.surfaceBorder,
+          borderColor: d.festive ? d.accent2 : (d.goldFrame ? null : d.surfaceBorder),
           onPressed: () {
             client.sendAction('fold', 0);
           },
@@ -2315,7 +2315,7 @@ class _TableScreenState extends State<TableScreen> {
         fontSize: 19,
         background: d.callButton,
         foreground: d.onCallButton,
-        borderColor: d.goldFrame ? null : d.surfaceBorder,
+        borderColor: d.festive ? d.accent2 : (d.goldFrame ? null : d.surfaceBorder),
         onPressed: () {
           client.sendAction(canCheck ? 'check' : 'call', 0);
         },
@@ -2523,15 +2523,8 @@ class TablePainter extends CustomPainter {
       );
     }
     if (d.festive) {
-      // «Новый год»: снежинки на сукне и гирлянда по бортику.
-      Paint flake = Paint()
-        ..color = const Color(0x22FFFFFF)
-        ..strokeWidth = 1.6
-        ..strokeCap = StrokeCap.round;
-      double r = felt.shortestSide * 0.09;
-      paintSnowflake(canvas, felt.center + Offset(-felt.width * 0.3, -felt.height * 0.12), r, flake);
-      paintSnowflake(canvas, felt.center + Offset(felt.width * 0.3, felt.height * 0.14), r * 0.8, flake);
-      paintGarland(canvas, outer.deflate(rimWidth / 2), bulbs: 26, size: max(2.6, rimWidth * 0.2));
+      // «Новый год»: тёплая гирлянда по деревянному бортику.
+      paintGarland(canvas, outer.deflate(rimWidth / 2), bulbs: 40, size: max(2.0, rimWidth * 0.14));
     }
   }
 
